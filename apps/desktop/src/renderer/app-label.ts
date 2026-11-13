@@ -3,7 +3,7 @@ const APP_NAMES: Record<string, string> = {
   brave: "Brave", chrome: "Google Chrome", msedge: "Microsoft Edge", firefox: "Firefox",
   explorer: "File Explorer", windowsterminal: "Windows Terminal", powershell: "PowerShell",
   pwsh: "PowerShell", cmd: "Command Prompt", code: "Visual Studio Code",
-  chatgpt: "ChatGPT", usageatlas: "UsageAtlas", samplegame: "Sample Game", samplegameeac: "Sample Game",
+  chatgpt: "ChatGPT", activityusage: "Activity Usage", samplegame: "Sample Game", samplegameeac: "Sample Game",
   sample battle: "Sample Battle", samplebattleclient: "Sample Battle", spotify: "Spotify",
   syncthingfork: "Syncthing Fork", onedrive: "OneDrive", onenote: "OneNote",
   steamwebhelper: "Steam", discord: "Discord", obs64: "OBS Studio", obs: "OBS Studio",
