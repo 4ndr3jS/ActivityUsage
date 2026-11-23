@@ -10,6 +10,8 @@ const WEB = ["Web Browsing"];
 const UNCATEGORIZED = ["Uncategorized"];
 
 const EXAMPLE_BOOK_PATTERN = /^(?:examplebook[\s_+]+of[\s_+]+the[\s_+]+elite|examplebook)(?:[\s_.,:–—-]*(?:(?:year|y)[\s_]*\d+[\s_.,:–—-]*)?(?:volume|vol\.?|v|chapter|ch\.?)[\s_]*\d+(?:\.\d+)?(?:-dark)?)?(?:\.(?:pdf|epub))?$/i;
+const EXAMPLE_READER_VOLUME_PAGE = /^example-reader\.test\/y\d+v\d+(?:\.\d+)?(?:\/|$)/i;
+const EXAMPLE_READER_VOLUME_TITLE = /^(?:(?:chapter\s+\d+(?:\.\d+)?|prologue|epilogue|interlude|afterword)\s*\|\s*)?year\s+\d+\s+volume\s+\d+(?:\.\d+)?\s*\|\s*example reader$/i;
 const SPOTIFY_SITE = /(?:^|\.)spotify\.com$/i;
 const SPOTIFY_TITLE = /^(?:spotify(?:\s+premium|\s+free)?|open\.spotify\.com)$|^spotify\s*[-–—]\s*web player\b|\|\s*spotify$/i;
 const SAMPLE_SITE = /(?:^|\.)(?:samplereader|samplelibrary)\.to$/i;
@@ -68,7 +70,9 @@ export function classifyActivity(
 
   const phoneFiles = event.device === "phone" && app === "My Files";
   const reader = isPdfReader(event.app);
-  if (/(?:^|\.)examplebook.test$/i.test(site) ||
+  const exampleReaderVolume = browser && (EXAMPLE_READER_VOLUME_PAGE.test(tab?.page ?? "") ||
+    ((!site || site === "example-reader.test") && titles.some(value => EXAMPLE_READER_VOLUME_TITLE.test(value))));
+  if (exampleReaderVolume || /(?:^|\.)examplebook.test$/i.test(site) ||
     ((browser || reader || phoneFiles || filename) && titles.some(value => EXAMPLE_BOOK_PATTERN.test(value)))) {
     return { path: EXAMPLE_BOOK, app };
   }
