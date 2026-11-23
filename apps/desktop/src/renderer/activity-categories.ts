@@ -72,7 +72,10 @@ export function classifyActivity(
   const reader = isPdfReader(event.app);
   const exampleReaderVolume = browser && (EXAMPLE_READER_VOLUME_PAGE.test(tab?.page ?? "") ||
     ((!site || site === "example-reader.test") && titles.some(value => EXAMPLE_READER_VOLUME_TITLE.test(value))));
-  if (exampleReaderVolume || /(?:^|\.)examplebook.test$/i.test(site) ||
+  // Android Chrome can report just the domain, with no path or page title.
+  const exampleReaderPhone = event.device === "phone" && browser === "chrome" &&
+    site === "example-reader.test" && tab?.page === site && !titles.length;
+  if (exampleReaderVolume || exampleReaderPhone || /(?:^|\.)examplebook.test$/i.test(site) ||
     ((browser || reader || phoneFiles || filename) && titles.some(value => EXAMPLE_BOOK_PATTERN.test(value)))) {
     return { path: EXAMPLE_BOOK, app };
   }
