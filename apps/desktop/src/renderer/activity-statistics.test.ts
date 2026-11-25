@@ -166,7 +166,7 @@ it("groups game variants and keeps specific activities ahead of generic web brow
   expect(rankActivity(stats).titles).toEqual([]);
 });
 
-it("classifies Example Reader volume pages as Example Book by URL or recorded title", () => {
+it("groups Example Reader chapters by volume across browsers while preserving app filters", () => {
   const tabBucket = "aw-watcher-web-brave_pc";
   const bucket = (id: string, type: string) =>
     ({ id, type, hostname: "pc", device: "computer" as const, lastUpdated: null, eventCount: 0, error: null });
@@ -188,15 +188,27 @@ it("classifies Example Reader volume pages as Example Book by URL or recorded ti
     event(2, 60, "brave.exe", "Continue reading - Brave"),
     event(3, 60, "brave.exe", "SignIn | Example Reader - Brave"),
     event(4, 60, "brave.exe", "Example Book Year 3 Volume 5 - Google Search - Brave"),
-    event(5, 60, "brave.exe", "Example Reader Translations - Brave")
+    event(5, 60, "brave.exe", "Example Reader Translations - Brave"),
+    event(6, 90, "com.android.chrome", "Epilogue | Year 3 Volume 5 | Example Reader", "phone"),
+    event(8, 20, "brave.exe", "Chapter 1 | Year 2 Volume 12.5 | Example Reader - Brave")
   ], [], period, true, true, context);
 
   const examplebook = stats.categoriesById.get('["Reading","Example Book"]')!;
   const browsing = stats.categoriesById.get('["Web Browsing"]')!;
-  expect(examplebook.seconds).toBe(180);
+  expect(examplebook.seconds).toBe(290);
   expect(browsing.seconds).toBe(180);
-  expect(rankActivity(stats, [examplebook]).titles.map(row => row.label)).toEqual([
-    "Chapter 1 | Year 3 Volume 5 | Example Reader", "Prologue | Year 3 Volume 5 | Example Reader", "Continue reading"
+  const volume = "Example Book: Year 3 Volume 5";
+  const otherVolume = "Example Book: Year 2 Volume 12.5";
+  expect(rankActivity(stats, [examplebook]).titles).toEqual([
+    { label: volume, seconds: 270 },
+    { label: otherVolume, app: "Brave", seconds: 20 }
+  ]);
+  expect(rankActivity(stats, [examplebook], "Brave").titles).toEqual([
+    { label: volume, app: "Brave", seconds: 180 },
+    { label: otherVolume, app: "Brave", seconds: 20 }
+  ]);
+  expect(rankActivity(stats, [examplebook], "Google Chrome").titles).toEqual([
+    { label: volume, app: "Google Chrome", seconds: 90 }
   ]);
 });
 
@@ -230,7 +242,7 @@ it("counts untitled phone Example Reader visits and prefers captured chapter tit
   expect(stats.categoriesById.get('["Web Browsing"]')?.seconds).toBe(29);
   expect(rankActivity(stats, [examplebook]).titles).toEqual([
     { label: "Example Reader · page title unavailable", app: "Google Chrome", seconds: 23 },
-    { label: chapter, app: "Google Chrome", seconds: 8 }
+    { label: "Example Book: Year 3 Volume 5", app: "Google Chrome", seconds: 8 }
   ]);
 });
 

@@ -10,8 +10,8 @@ const WEB = ["Web Browsing"];
 const UNCATEGORIZED = ["Uncategorized"];
 
 const EXAMPLE_BOOK_PATTERN = /^(?:examplebook[\s_+]+of[\s_+]+the[\s_+]+elite|examplebook)(?:[\s_.,:–—-]*(?:(?:year|y)[\s_]*\d+[\s_.,:–—-]*)?(?:volume|vol\.?|v|chapter|ch\.?)[\s_]*\d+(?:\.\d+)?(?:-dark)?)?(?:\.(?:pdf|epub))?$/i;
-const EXAMPLE_READER_VOLUME_PAGE = /^example-reader\.test\/y\d+v\d+(?:\.\d+)?(?:\/|$)/i;
-const EXAMPLE_READER_VOLUME_TITLE = /^(?:(?:chapter\s+\d+(?:\.\d+)?|prologue|epilogue|interlude|afterword)\s*\|\s*)?year\s+\d+\s+volume\s+\d+(?:\.\d+)?\s*\|\s*example reader$/i;
+const EXAMPLE_READER_VOLUME_PAGE = /^example-reader\.test\/y(\d+)v(\d+(?:\.\d+)?)(?:\/|$)/i;
+const EXAMPLE_READER_VOLUME_TITLE = /^(?:(?:chapter\s+\d+(?:\.\d+)?|prologue|epilogue|interlude|afterword)\s*\|\s*)?year\s+(\d+)\s+volume\s+(\d+(?:\.\d+)?)\s*\|\s*example reader$/i;
 const SPOTIFY_SITE = /(?:^|\.)spotify\.com$/i;
 const SPOTIFY_TITLE = /^(?:spotify(?:\s+premium|\s+free)?|open\.spotify\.com)$|^spotify\s*[-–—]\s*web player\b|\|\s*spotify$/i;
 const SAMPLE_SITE = /(?:^|\.)(?:samplereader|samplelibrary)\.to$/i;
@@ -47,6 +47,13 @@ function statisticsCategoryPath(path: string[]): string[] {
   return path[0] === "Browsing" ? [...WEB, ...path.slice(1)] : path;
 }
 
+function exampleReaderVolume(tab: ActivityWatchTab | undefined, titles: string[]): string | undefined {
+  const pageMatch = EXAMPLE_READER_VOLUME_PAGE.exec(tab?.page ?? "");
+  const match = pageMatch ?? ((!tab?.site || tab.site === "example-reader.test")
+    ? titles.map(title => EXAMPLE_READER_VOLUME_TITLE.exec(title)).find(Boolean) : undefined);
+  return match ? `${EXAMPLE_BOOK[1]}: Year ${match[1]} Volume ${match[2]}` : undefined;
+}
+
 export function classifyActivity(
   { event, app, title, browser, tab, filename }: {
     event: ActivityWatchRecord;
@@ -57,7 +64,7 @@ export function classifyActivity(
     filename: string | undefined;
   },
   rules: ReturnType<typeof compileActivityCategories>["rules"]
-): { path: string[]; app: string } {
+): { path: string[]; app: string; volumeTitle?: string } {
   const site = tab?.site ?? "";
   const titles = [title, tab?.title, tab?.pdfFilename, filename].filter((value): value is string => Boolean(value));
   if (app === "Spotify" || (browser && (site ? SPOTIFY_SITE.test(site) : titles.some(value => SPOTIFY_TITLE.test(value))))) {
@@ -70,14 +77,13 @@ export function classifyActivity(
 
   const phoneFiles = event.device === "phone" && app === "My Files";
   const reader = isPdfReader(event.app);
-  const exampleReaderVolume = browser && (EXAMPLE_READER_VOLUME_PAGE.test(tab?.page ?? "") ||
-    ((!site || site === "example-reader.test") && titles.some(value => EXAMPLE_READER_VOLUME_TITLE.test(value))));
+  const volumeTitle = browser ? exampleReaderVolume(tab, titles) : undefined;
   // Android Chrome can report just the domain, with no path or page title.
   const exampleReaderPhone = event.device === "phone" && browser === "chrome" &&
     site === "example-reader.test" && tab?.page === site && !titles.length;
-  if (exampleReaderVolume || exampleReaderPhone || /(?:^|\.)examplebook.test$/i.test(site) ||
+  if (volumeTitle || exampleReaderPhone || /(?:^|\.)examplebook.test$/i.test(site) ||
     ((browser || reader || phoneFiles || filename) && titles.some(value => EXAMPLE_BOOK_PATTERN.test(value)))) {
-    return { path: EXAMPLE_BOOK, app };
+    return { path: EXAMPLE_BOOK, app, volumeTitle };
   }
   if (app === "SampleReader" || SAMPLE_SITE.test(site)) return { path: SAMPLE_BOOKS, app };
   if (filename || tab?.pdfFilename || ((browser || reader || phoneFiles) && /\.(?:pdf|epub)$/i.test(title ?? ""))) {

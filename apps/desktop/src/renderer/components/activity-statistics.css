@@ -103,12 +103,12 @@
   flex: none;
 }
 
-.activity-stat-timeline__day {
+.activity-stat-timeline__bar {
   position: absolute;
   cursor: pointer;
 }
 
-.activity-stat-timeline__day:focus-visible {
+.activity-stat-timeline__bar:focus-visible {
   outline: 2px solid var(--foreground);
   outline-offset: 2px;
 }

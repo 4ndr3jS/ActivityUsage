@@ -2,7 +2,6 @@ import { Button, Popover } from "@heroui/react";
 import { useMemo, useRef, useState } from "react";
 import { directCategoryColor, directCategoryTime, rankActivity, type ActivityStatistics as Statistics, type CategoryTotal } from "../activity-statistics";
 import { CheckIcon, ChevronDownIcon, ChevronRightIcon } from "../icons";
-import { todayDay } from "../personal-analytics";
 import { Bar } from "./dither-kit/bar";
 import { BarChart } from "./dither-kit/bar-chart";
 import { useChartPart, type ChartConfig } from "./dither-kit/chart-context";
@@ -26,7 +25,7 @@ interface StatisticsControls {
   distinctSubcategoryColors: boolean;
   onToggleTitles(): void;
   onToggleSubcategoryColors(): void;
-  onSelectDay(day: string): void;
+  onSelectPeriod(index: number): void;
   onReturnToRange?(): void;
 }
 
@@ -36,7 +35,7 @@ export function ActivityStatistics({ stats, ...props }: StatisticsControls & { s
 }
 
 function StatisticsContent({ stats, hourly, allDevices, rulesFailed, showTitles, distinctSubcategoryColors,
-  onToggleTitles, onToggleSubcategoryColors, onSelectDay, onReturnToRange }:
+  onToggleTitles, onToggleSubcategoryColors, onSelectPeriod, onReturnToRange }:
   StatisticsControls & { stats: Statistics }): React.JSX.Element {
   const [categoryChoice, setCategoryChoice] = useState<CategoryTotal | null>(null);
   const [appName, setAppName] = useState<string | null>(null);
@@ -52,9 +51,9 @@ function StatisticsContent({ stats, hourly, allDevices, rulesFailed, showTitles,
   const parent = selectedCategory && stats.categoriesById.get(JSON.stringify(selectedCategory.path.slice(0, -1)));
   const groups = useMemo(() => chartGroups(categories, selectedCategory, distinctSubcategoryColors),
     [categories, selectedCategory, distinctSubcategoryColors]);
-  const ranks = useMemo(() => rankActivity(stats, selectedCategory ? [selectedCategory] : []), [stats, selectedCategory]);
+  const ranks = useMemo(() => rankActivity(stats, selectedCategory ? [selectedCategory] : [], appName), [stats, selectedCategory, appName]);
   const filteredApp = ranks.apps.some(row => row.label === appName) ? appName : null;
-  const titles = useMemo(() => ranks.titles.filter(row => filteredApp ? row.app === filteredApp : !row.unrecordedTitle), [filteredApp, ranks.titles]);
+  const titles = useMemo(() => filteredApp ? ranks.titles : ranks.titles.filter(row => !row.unrecordedTitle), [filteredApp, ranks.titles]);
   const message = rulesFailed ? "Couldn’t load the latest category rules from ActivityWatch."
     : stats.unsupportedRules > 0 ? `${stats.unsupportedRules} category ${stats.unsupportedRules === 1 ? "rule could" : "rules could"} not be read.` : null;
 
@@ -67,7 +66,7 @@ function StatisticsContent({ stats, hourly, allDevices, rulesFailed, showTitles,
     <div className="activity-statistics__charts">
       <CategoryTimeline stats={stats} groups={groups} selected={selectedCategory} hourly={hourly} allDevices={allDevices}
         distinctSubcategoryColors={distinctSubcategoryColors}
-        onSelectDay={onSelectDay} onReturnToRange={onReturnToRange} />
+        onSelectPeriod={onSelectPeriod} onReturnToRange={onReturnToRange} />
       <CategoryMix total={selected?.seconds ?? stats.total} groups={groups} selected={selected} parentLabel={parent?.path.at(-1)}
         distinctSubcategoryColors={distinctSubcategoryColors} onToggleSubcategoryColors={onToggleSubcategoryColors}
         onSelect={chooseCategory} onBack={() => chooseCategory(parent?.id ?? "")} />
@@ -121,10 +120,10 @@ function chartConfig(groups: ChartCategory[]): ChartConfig {
   return Object.fromEntries(groups.map(group => [group.id, { label: group.label, color: group.color }]));
 }
 
-function CategoryTimeline({ stats, groups, selected, hourly, allDevices, distinctSubcategoryColors, onSelectDay, onReturnToRange }: {
+function CategoryTimeline({ stats, groups, selected, hourly, allDevices, distinctSubcategoryColors, onSelectPeriod, onReturnToRange }: {
   stats: Statistics; groups: ChartCategory[]; selected?: CategoryTotal; hourly: boolean; allDevices: boolean;
   distinctSubcategoryColors: boolean;
-  onSelectDay(day: string): void; onReturnToRange?(): void;
+  onSelectPeriod(index: number): void; onReturnToRange?(): void;
 }): React.JSX.Element {
   const merged = selected && groups.length > 1 && !distinctSubcategoryColors ? selected : undefined;
   const bars = useMemo(() => merged ? [{ ...asChartCategory(merged), id: "total" }] : groups, [groups, merged]);
@@ -155,7 +154,7 @@ function CategoryTimeline({ stats, groups, selected, hourly, allDevices, distinc
         margins={{ top: 18, right: 25, bottom: 30, left: 51 }}>
         <Grid /><XAxis dataKey="label" maxTicks={7} minTickSpacing={85} /><YAxis tickFormatter={formatTime} tickCount={4} />
         {bars.map(bar => <Bar key={bar.id} dataKey={bar.id} variant="solid" />)}
-        {!hourly && <DailyBarActions periods={stats.periods} onSelectDay={onSelectDay} />}
+        {!hourly && <TimelineBarActions periods={stats.periods} onSelectPeriod={onSelectPeriod} />}
         <Tooltip labelKey="label" valueFormatter={formatTime} variant="frosted-glass" hideZeroValues
           itemsAt={merged ? index => groups.map(group => ({
             name: group.id, label: group.label, value: Number(rows[index]?.[group.id] ?? 0),
@@ -176,25 +175,23 @@ function CategoryTimeline({ stats, groups, selected, hourly, allDevices, distinc
   </section>;
 }
 
-function DailyBarActions({ periods, onSelectDay }: {
-  periods: Statistics["periods"]; onSelectDay(day: string): void;
+function TimelineBarActions({ periods, onSelectPeriod }: {
+  periods: Statistics["periods"]; onSelectPeriod(index: number): void;
 }): React.JSX.Element | null {
-  const chart = useChartPart("DailyBarActions", "bar");
+  const chart = useChartPart("TimelineBarActions", "bar");
   if (!chart.ready) return null;
   const baseline = chart.y(0);
   return <>{periods.map((period, index) => {
-    const day = todayDay(new Date(period.start));
-    if (day !== todayDay(new Date(period.end - 1))) return null;
     const total = Math.max(0, ...chart.configKeys.map(key => chart.bands[key]?.[index]?.[1] ?? 0));
     const slot = chart.barSlot(index, 0, chart.configKeys.length);
     const height = Math.max(12, baseline - chart.y(total));
-    return <button key={day} className="activity-stat-timeline__day" type="button" aria-label={`Show activity for ${period.label}`}
+    return <button key={period.start} className="activity-stat-timeline__bar" type="button" aria-label={`Show activity for ${period.label}`}
       style={{ left: chart.margins.left + slot.x, top: chart.margins.top + baseline - height, width: slot.width, height }}
-      onClick={() => onSelectDay(day)} />;
+      onClick={() => onSelectPeriod(index)} />;
   })}</>;
 }
 
-DailyBarActions.chartLayer = "dom" as const;
+TimelineBarActions.chartLayer = "dom" as const;
 
 function CategoryMix({ total, groups, selected, parentLabel, distinctSubcategoryColors, onToggleSubcategoryColors, onSelect, onBack }: {
   total: number; groups: ChartCategory[]; selected?: ChartCategory; parentLabel?: string;
