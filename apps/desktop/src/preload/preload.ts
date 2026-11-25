@@ -3,7 +3,8 @@ import type { ActivityUsageDesktopAPI } from "../shared/desktop-api";
 import { IPC } from "../shared/desktop-api";
 
 type ActivityOnlyDesktopAPI = Pick<ActivityUsageDesktopAPI,
-  "platform" | "getActivityWatchData" | "getActivityWatchCategories" | "saveActivityWatchExport" |
+  "platform" | "getActivityWatchData" | "getActivityWatchCategories" |
+  "getSyncedManualActivityEntries" | "saveManualActivityEntries" | "saveActivityWatchExport" |
   "getUpdateState" | "checkForUpdates" | "installUpdate" | "onUpdateState"
 >;
 
@@ -11,6 +12,8 @@ const api: ActivityOnlyDesktopAPI = {
   platform: process.platform,
   getActivityWatchData: range => ipcRenderer.invoke(IPC.activityWatchData, range),
   getActivityWatchCategories: () => ipcRenderer.invoke(IPC.activityWatchCategories),
+  getSyncedManualActivityEntries: async () => [],
+  saveManualActivityEntries: entries => ipcRenderer.invoke(IPC.manualActivityEntriesSave, entries),
   saveActivityWatchExport: json => ipcRenderer.invoke(IPC.saveActivityWatchExport, json),
   getUpdateState: () => ipcRenderer.invoke(IPC.getUpdateState),
   checkForUpdates: () => ipcRenderer.invoke(IPC.checkForUpdates),
