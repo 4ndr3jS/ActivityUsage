@@ -1,10 +1,11 @@
 import { validateRange } from "./activitywatch";
-import type { ActivityWatchCategory, ActivityWatchRange, ActivityWatchSnapshot } from "./desktop-api";
+import type { ActivityWatchCategory, ActivityWatchRange, ActivityWatchSnapshot, ManualActivityEntry } from "./desktop-api";
 
 export interface ActivityMirror {
   version: 1;
   snapshot: ActivityWatchSnapshot;
   categories: ActivityWatchCategory[];
+  manualActivities?: ManualActivityEntry[];
 }
 
 export function selectMirrorRange(mirror: ActivityMirror, input: ActivityWatchRange): ActivityWatchSnapshot {

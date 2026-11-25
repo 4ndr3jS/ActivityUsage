@@ -13,14 +13,14 @@ import {
   type IpcMainInvokeEvent
 } from "electron";
 import squirrelStartup from "electron-squirrel-startup";
-import { writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { readActivityWatchCategories, readActivityWatchData } from "../shared/activitywatch";
 import { configureAutoUpdates, type DesktopUpdater } from "./updates";
 import { DOWNLOAD_PAGE_URL } from "./update-feed";
 import { windowSizeForWorkArea } from "./window-sizing";
-import type { AppRoute } from "../shared/desktop-api";
+import type { AppRoute, ManualActivityEntry } from "../shared/desktop-api";
 import { IPC } from "../shared/desktop-api";
 
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined;
@@ -139,6 +139,29 @@ function assertTrustedSender(event: IpcMainInvokeEvent): void {
   if (!frame || frame !== frame.top || !trustedRendererUrl(frame.url)) throw new Error("Untrusted IPC sender.");
 }
 
+function parseManualActivityEntries(value: unknown): ManualActivityEntry[] {
+  if (!Array.isArray(value) || value.length > 10_000) throw new Error("Invalid manual activity entries.");
+  return value.map(entry => {
+    if (!entry || typeof entry !== "object") throw new Error("Invalid manual activity entry.");
+    const candidate = entry as Partial<ManualActivityEntry>;
+    if (typeof candidate.id !== "string" || !candidate.id || candidate.id.length > 100 ||
+      typeof candidate.activity !== "string" || !candidate.activity.trim() || candidate.activity.length > 100 ||
+      !Array.isArray(candidate.category) || candidate.category.length === 0 || candidate.category.length > 8 ||
+      !candidate.category.every(part => typeof part === "string" && part.trim().length > 0 && part.length <= 60) ||
+      typeof candidate.hours !== "number" || !Number.isFinite(candidate.hours) || candidate.hours <= 0 || candidate.hours > 24 ||
+      typeof candidate.timestamp !== "string" || !Number.isFinite(Date.parse(candidate.timestamp))) {
+      throw new Error("Invalid manual activity entry.");
+    }
+    return {
+      id: candidate.id,
+      activity: candidate.activity.trim(),
+      category: [...candidate.category] as string[],
+      hours: candidate.hours,
+      timestamp: candidate.timestamp
+    };
+  });
+}
+
 function registerIPC(): void {
   ipcMain.handle(IPC.activityWatchData, (event, range: unknown) => {
     assertTrustedSender(event);
@@ -147,6 +170,23 @@ function registerIPC(): void {
   ipcMain.handle(IPC.activityWatchCategories, event => {
     assertTrustedSender(event);
     return readActivityWatchCategories();
+  });
+  ipcMain.handle(IPC.manualActivityEntriesSave, (event, value: unknown) => {
+    assertTrustedSender(event);
+    const entries = parseManualActivityEntries(value);
+    const filePath = path.join(app.getPath("userData"), "manual-activity-entries.json");
+    let existing: ManualActivityEntry[] = [];
+    if (existsSync(filePath)) {
+      existing = parseManualActivityEntries(JSON.parse(readFileSync(filePath, "utf8")));
+    }
+    const merged = new Map(existing.map(entry => [entry.id, entry]));
+    for (const entry of entries) merged.set(entry.id, entry);
+    const persisted = [...merged.values()];
+    const tempPath = `${filePath}.${process.pid}.tmp`;
+    mkdirSync(path.dirname(filePath), { recursive: true });
+    writeFileSync(tempPath, JSON.stringify(persisted), { encoding: "utf8", mode: 0o600 });
+    renameSync(tempPath, filePath);
+    return persisted;
   });
   ipcMain.handle(IPC.saveActivityWatchExport, async (event, json: unknown) => {
     assertTrustedSender(event);

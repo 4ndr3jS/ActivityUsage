@@ -20,6 +20,7 @@ export interface ActivityWatchRecord {
   bucketId: string;
   app: string | null;
   title: string | null;
+  manualCategory?: string[];
 }
 
 export interface ActivityWatchBucket {
@@ -69,6 +70,14 @@ export interface ActivityWatchCategory {
     priority: number;
     fields: string[];
   } | null;
+}
+
+export interface ManualActivityEntry {
+  id: string;
+  activity: string;
+  category: string[];
+  hours: number;
+  timestamp: string;
 }
 
 export interface DesktopUpdateState {
@@ -189,6 +198,8 @@ export interface ActivityUsageDesktopAPI {
   refreshAll(): Promise<DashboardState>;
   getActivityWatchData(range: ActivityWatchRange): Promise<ActivityWatchSnapshot>;
   getActivityWatchCategories(): Promise<ActivityWatchCategory[]>;
+  getSyncedManualActivityEntries(): Promise<ManualActivityEntry[]>;
+  saveManualActivityEntries(entries: ManualActivityEntry[]): Promise<void>;
   saveActivityWatchExport(json: string): Promise<boolean>;
   setProviderEnabled(providerID: string, enabled: boolean): Promise<DashboardState>;
   getPreferences(): Promise<DesktopPreferences>;
@@ -221,6 +232,7 @@ export const IPC = {
   refreshAll: "dashboard:refresh-all",
   activityWatchData: "activitywatch:data",
   activityWatchCategories: "activitywatch:categories",
+  manualActivityEntriesSave: "activity:manual-entries-save",
   saveActivityWatchExport: "activitywatch:export",
   setProviderEnabled: "dashboard:set-provider-enabled",
   getPreferences: "preferences:get",
