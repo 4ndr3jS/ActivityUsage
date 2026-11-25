@@ -166,7 +166,7 @@ it("groups game variants and keeps specific activities ahead of generic web brow
   expect(rankActivity(stats).titles).toEqual([]);
 });
 
-it("classifies Anime Anyway volume pages as Classroom of the Elite by URL or recorded title", () => {
+it("groups Anime Anyway chapters by volume across browsers while preserving app filters", () => {
   const tabBucket = "aw-watcher-web-brave_pc";
   const bucket = (id: string, type: string) =>
     ({ id, type, hostname: "pc", device: "computer" as const, lastUpdated: null, eventCount: 0, error: null });
@@ -188,15 +188,27 @@ it("classifies Anime Anyway volume pages as Classroom of the Elite by URL or rec
     event(2, 60, "brave.exe", "Continue reading - Brave"),
     event(3, 60, "brave.exe", "SignIn | Anime Anyway - Brave"),
     event(4, 60, "brave.exe", "Classroom of the Elite Year 3 Volume 5 - Google Search - Brave"),
-    event(5, 60, "brave.exe", "Anime Anyway Translations - Brave")
+    event(5, 60, "brave.exe", "Anime Anyway Translations - Brave"),
+    event(6, 90, "com.android.chrome", "Epilogue | Year 3 Volume 5 | Anime Anyway", "phone"),
+    event(8, 20, "brave.exe", "Chapter 1 | Year 2 Volume 12.5 | Anime Anyway - Brave")
   ], [], period, true, true, context);
 
   const classroom = stats.categoriesById.get('["Reading","Classroom of the Elite"]')!;
   const browsing = stats.categoriesById.get('["Web Browsing"]')!;
-  expect(classroom.seconds).toBe(180);
+  expect(classroom.seconds).toBe(290);
   expect(browsing.seconds).toBe(180);
-  expect(rankActivity(stats, [classroom]).titles.map(row => row.label)).toEqual([
-    "Chapter 1 | Year 3 Volume 5 | Anime Anyway", "Prologue | Year 3 Volume 5 | Anime Anyway", "Continue reading"
+  const volume = "Classroom of the Elite: Year 3 Volume 5";
+  const otherVolume = "Classroom of the Elite: Year 2 Volume 12.5";
+  expect(rankActivity(stats, [classroom]).titles).toEqual([
+    { label: volume, seconds: 270 },
+    { label: otherVolume, app: "Brave", seconds: 20 }
+  ]);
+  expect(rankActivity(stats, [classroom], "Brave").titles).toEqual([
+    { label: volume, app: "Brave", seconds: 180 },
+    { label: otherVolume, app: "Brave", seconds: 20 }
+  ]);
+  expect(rankActivity(stats, [classroom], "Google Chrome").titles).toEqual([
+    { label: volume, app: "Google Chrome", seconds: 90 }
   ]);
 });
 
@@ -230,7 +242,7 @@ it("counts untitled phone Anime Anyway visits and prefers captured chapter title
   expect(stats.categoriesById.get('["Web Browsing"]')?.seconds).toBe(29);
   expect(rankActivity(stats, [classroom]).titles).toEqual([
     { label: "Anime Anyway · page title unavailable", app: "Google Chrome", seconds: 23 },
-    { label: chapter, app: "Google Chrome", seconds: 8 }
+    { label: "Classroom of the Elite: Year 3 Volume 5", app: "Google Chrome", seconds: 8 }
   ]);
 });
 

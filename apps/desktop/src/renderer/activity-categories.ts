@@ -10,8 +10,8 @@ const WEB = ["Web Browsing"];
 const UNCATEGORIZED = ["Uncategorized"];
 
 const CLASSROOM_BOOK = /^(?:classroom[\s_+]+of[\s_+]+the[\s_+]+elite|cote)(?:[\s_.,:–—-]*(?:(?:year|y)[\s_]*\d+[\s_.,:–—-]*)?(?:volume|vol\.?|v|chapter|ch\.?)[\s_]*\d+(?:\.\d+)?(?:-dark)?)?(?:\.(?:pdf|epub))?$/i;
-const ANIME_ANYWAY_VOLUME_PAGE = /^animeanyway\.com\/y\d+v\d+(?:\.\d+)?(?:\/|$)/i;
-const ANIME_ANYWAY_VOLUME_TITLE = /^(?:(?:chapter\s+\d+(?:\.\d+)?|prologue|epilogue|interlude|afterword)\s*\|\s*)?year\s+\d+\s+volume\s+\d+(?:\.\d+)?\s*\|\s*anime anyway$/i;
+const ANIME_ANYWAY_VOLUME_PAGE = /^animeanyway\.com\/y(\d+)v(\d+(?:\.\d+)?)(?:\/|$)/i;
+const ANIME_ANYWAY_VOLUME_TITLE = /^(?:(?:chapter\s+\d+(?:\.\d+)?|prologue|epilogue|interlude|afterword)\s*\|\s*)?year\s+(\d+)\s+volume\s+(\d+(?:\.\d+)?)\s*\|\s*anime anyway$/i;
 const SPOTIFY_SITE = /(?:^|\.)spotify\.com$/i;
 const SPOTIFY_TITLE = /^(?:spotify(?:\s+premium|\s+free)?|open\.spotify\.com)$|^spotify\s*[-–—]\s*web player\b|\|\s*spotify$/i;
 const MANGA_SITE = /(?:^|\.)(?:mangafire|comix)\.to$/i;
@@ -47,6 +47,13 @@ function statisticsCategoryPath(path: string[]): string[] {
   return path[0] === "Browsing" ? [...WEB, ...path.slice(1)] : path;
 }
 
+function animeAnywayVolume(tab: ActivityWatchTab | undefined, titles: string[]): string | undefined {
+  const pageMatch = ANIME_ANYWAY_VOLUME_PAGE.exec(tab?.page ?? "");
+  const match = pageMatch ?? ((!tab?.site || tab.site === "animeanyway.com")
+    ? titles.map(title => ANIME_ANYWAY_VOLUME_TITLE.exec(title)).find(Boolean) : undefined);
+  return match ? `${CLASSROOM[1]}: Year ${match[1]} Volume ${match[2]}` : undefined;
+}
+
 export function classifyActivity(
   { event, app, title, browser, tab, filename }: {
     event: ActivityWatchRecord;
@@ -57,7 +64,7 @@ export function classifyActivity(
     filename: string | undefined;
   },
   rules: ReturnType<typeof compileActivityCategories>["rules"]
-): { path: string[]; app: string } {
+): { path: string[]; app: string; volumeTitle?: string } {
   const site = tab?.site ?? "";
   const titles = [title, tab?.title, tab?.pdfFilename, filename].filter((value): value is string => Boolean(value));
   if (app === "Spotify" || (browser && (site ? SPOTIFY_SITE.test(site) : titles.some(value => SPOTIFY_TITLE.test(value))))) {
@@ -70,14 +77,13 @@ export function classifyActivity(
 
   const phoneFiles = event.device === "phone" && app === "My Files";
   const reader = isPdfReader(event.app);
-  const animeAnywayVolume = browser && (ANIME_ANYWAY_VOLUME_PAGE.test(tab?.page ?? "") ||
-    ((!site || site === "animeanyway.com") && titles.some(value => ANIME_ANYWAY_VOLUME_TITLE.test(value))));
+  const volumeTitle = browser ? animeAnywayVolume(tab, titles) : undefined;
   // Android Chrome can report just the domain, with no path or page title.
   const animeAnywayPhone = event.device === "phone" && browser === "chrome" &&
     site === "animeanyway.com" && tab?.page === site && !titles.length;
-  if (animeAnywayVolume || animeAnywayPhone || /(?:^|\.)classroomoftheelite\.net$/i.test(site) ||
+  if (volumeTitle || animeAnywayPhone || /(?:^|\.)classroomoftheelite\.net$/i.test(site) ||
     ((browser || reader || phoneFiles || filename) && titles.some(value => CLASSROOM_BOOK.test(value)))) {
-    return { path: CLASSROOM, app };
+    return { path: CLASSROOM, app, volumeTitle };
   }
   if (app === "MangaFire" || MANGA_SITE.test(site)) return { path: MANGA, app };
   if (filename || tab?.pdfFilename || ((browser || reader || phoneFiles) && /\.(?:pdf|epub)$/i.test(title ?? ""))) {

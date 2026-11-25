@@ -110,7 +110,7 @@ export function buildActivityStatistics(
         classification = classifyActivity({ event, app: rawApp, title, browser, tab, filename }, rules);
         classified.set(matchKey, classification);
       }
-      const { app, path } = classification;
+      const { app, path, volumeTitle } = classification;
 
       const ancestors = path.map((_, index) => getCategory(path.slice(0, index + 1)));
       const leaf = ancestors.at(-1)!;
@@ -140,8 +140,8 @@ export function buildActivityStatistics(
         const siteLabel = path[1] === "Classroom of the Elite" && tab?.site === "animeanyway.com"
           ? "Anime Anyway · page title unavailable" : undefined;
         const label = recorded && app === "Spotify" && /^spotify(?: premium| free|\s*[-–—]\s*web player)?$/i.test(recorded)
-          ? `${recorded} · no track title` : recorded ?? siteLabel ?? "No window title recorded";
-        const unrecordedTitle = !recorded && !siteLabel;
+          ? `${recorded} · no track title` : volumeTitle ?? recorded ?? siteLabel ?? "No window title recorded";
+        const unrecordedTitle = !volumeTitle && !recorded && !siteLabel;
         addRank(group.titles, JSON.stringify([app, label, unrecordedTitle]), {
           label, app, seconds, ...(unrecordedTitle ? { unrecordedTitle: true } : {})
         });
@@ -176,16 +176,28 @@ function windowTitleLabel(title: string, app: string): string {
   return details.trim().split(/[\s,]+/).every(flag => buildFlag.test(flag)) ? build[1].trim() : label;
 }
 
-export function rankActivity(statistics: ActivityStatistics, selected: readonly CategoryTotal[] = []): {
+export function rankActivity(statistics: ActivityStatistics, selected: readonly CategoryTotal[] = [], selectedApp?: string | null): {
   apps: Rank[];
   titles: Rank[];
 } {
   const apps = new Map<string, Rank>();
   const titles = new Map<string, Rank>();
-  for (const group of statistics.ranks) {
-    if (selected.length && !selected.some(category => category.path.every((part, index) => part === group.path[index]))) continue;
+  const groups = selected.length ? statistics.ranks.filter(group =>
+    selected.some(category => category.path.every((part, index) => part === group.path[index]))) : statistics.ranks;
+  for (const group of groups) {
     for (const [key, value] of group.apps) addRank(apps, key, value);
-    for (const [key, value] of group.titles) addRank(titles, key, value);
+  }
+  const app = selectedApp && apps.has(selectedApp) ? selectedApp : null;
+  for (const group of groups) {
+    for (const [key, value] of group.titles) {
+      if (app && value.app !== app) continue;
+      const volume = group.path[0] === "Reading" && group.path[1] === "Classroom of the Elite" &&
+        /^Classroom of the Elite: Year \d+ Volume \d+(?:\.\d+)?$/.test(value.label);
+      const rankKey = !app && volume ? value.label : key;
+      const existing = titles.get(rankKey);
+      if (existing && existing.app !== value.app) delete existing.app;
+      addRank(titles, rankKey, value);
+    }
   }
   return { apps: [...apps.values()].sort(byTime), titles: [...titles.values()].sort(byTime) };
 }
