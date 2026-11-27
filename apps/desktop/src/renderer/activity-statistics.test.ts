@@ -36,6 +36,36 @@ it("uses the highest matching rule and rolls times and rankings up the category 
   });
 });
 
+it("files a manual activity under the direct child category it names", () => {
+  const categories: ActivityWatchCategory[] = [
+    { path: ["Study"], color: null, rule: null },
+    { path: ["Study", "German"], color: null, rule: { pattern: "^German$", ignoreCase: true, fields: ["app"], priority: 10 } }
+  ];
+  const manual: ActivityWatchRecord = { ...event(0, 60, "german", "german"), manualCategory: ["Study"] };
+  const stats = buildActivityStatistics([manual], categories, period, false, false);
+  expect(stats.categoriesById.get(JSON.stringify(["Study", "German"]))?.seconds).toBe(60);
+  expect(stats.categoriesById.get(JSON.stringify(["Study"]))?.seconds).toBe(60);
+});
+
+it("lets a manual entry replace the exact interval it covers", () => {
+  const categories: ActivityWatchCategory[] = [
+    { path: ["Study"], color: null, rule: null },
+    { path: ["Study", "German"], color: null, rule: null }
+  ];
+  const manual: ActivityWatchRecord = { ...event(0, 3600, "German", "German"), manualCategory: ["Study"] };
+  const stats = buildActivityStatistics([
+    event(0, 1800, "Reader", "A novel"),
+    event(30, 1800, "Game", "Game"),
+    event(60, 1800, "brave.exe", "Other page"),
+    manual
+  ], categories, period, false, false);
+
+  expect(stats.categoriesById.get('["Study","German"]')?.seconds).toBe(3600);
+  expect(stats.categoriesById.get('["Uncategorized"]')).toBeUndefined();
+  expect(stats.categoriesById.get('["Web Browsing"]')?.seconds).toBe(1800);
+  expect(stats.total).toBe(5400);
+});
+
 it("filters window title rankings by app while retaining app totals", () => {
   const stats = buildActivityStatistics([
     event(0, 120, "Reader", "A novel"),
@@ -69,7 +99,7 @@ it("assigns the primary colors by usage rather than by the first event", () => {
   ]);
 });
 
-it("matches the most-used child to its parent and preserves named color overrides", () => {
+it("gives every child its own color and preserves named color overrides", () => {
   const categories: ActivityWatchCategory[] = [
     ...rules,
     { path: ["Video, Social & Communication"], color: "#fff", rule: { pattern: "^Video$", ignoreCase: false, fields: ["app"], priority: 10 } },
@@ -91,8 +121,9 @@ it("matches the most-used child to its parent and preserves named color override
   expect(color("Games")).toEqual(PALETTE.orange.fill);
   expect(color("Anime")).toEqual(PALETTE.green.fill);
   const reading = stats.categoriesById.get('["Reading"]')!;
-  expect(reading.children[0]).toMatchObject({ path: ["Reading", "Books"], color: reading.color });
+  expect(reading.children[0].color).not.toEqual(reading.color);
   expect(reading.children[1].color).not.toEqual(reading.color);
+  expect(reading.children[0].color).not.toEqual(reading.children[1].color);
   expect(stats.categoriesById.get('["Anime","Tensura"]')?.color).toEqual([120, 252, 241]);
 });
 
@@ -194,8 +225,9 @@ it("groups game variants and keeps specific activities ahead of generic web brow
   expect(category(["Games", "WE ARE SO DEAD"]).color).toEqual([165, 108, 72]);
   expect(category(["Games", "Minecraft"]).color).toEqual([121, 205, 58]);
   expect(category(["Reading", "Classroom of the Elite"]).seconds).toBe(30);
-  expect(category(["Reading", "Manga sites"]).seconds).toBe(30);
-  expect(category(["Web Browsing"]).seconds).toBe(90);
+  expect(category(["Web Browsing", "Manga"]).seconds).toBe(30);
+  expect(category(["Reading", "Manga sites"])).toBeUndefined();
+  expect(category(["Web Browsing"]).seconds).toBe(120);
   expect(rankActivity(stats).titles).toEqual([]);
 });
 

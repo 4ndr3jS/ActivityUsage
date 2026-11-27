@@ -24,6 +24,13 @@ const PREFERRED_COLORS: Rgb[] = [
   PALETTE.red.fill, PALETTE.green.fill, PALETTE.blue.fill, PALETTE.orange.fill,
   [146, 101, 240], [248, 229, 46], [0, 220, 219], [230, 102, 176], [176, 136, 102], [164, 233, 95]
 ];
+// Subcategories get their own hue instead of a tint of the parent. Drilling into Reading used to
+// paint every child blue because the candidates were limited to the parent's color family.
+const CHILD_COLORS: Rgb[] = [
+  ...PREFERRED_COLORS,
+  ...[0, 40, 80, 120, 160, 200, 240, 280, 320].flatMap(hue =>
+    [0.58, 0.66, 0.74].flatMap(lightness => [0.6, 0.72].map(saturation => hslColor(hue, saturation, lightness))))
+];
 const CHANNELS = [48, 80, 112, 144, 176, 208, 240];
 const ADDITIONAL_COLORS: Rgb[] = CHANNELS.flatMap(red => CHANNELS.flatMap(green =>
   CHANNELS.map((blue): Rgb => [red, green, blue])
@@ -78,6 +85,16 @@ export function buildActivityStatistics(
   context?: Pick<ActivityWatchSnapshot, "buckets" | "tabs" | "pdfs">
 ): ActivityStatistics {
   const { rules, unsupported } = compileActivityCategories(categories);
+  const categoryPaths = new Map(categories.map(category => [
+    JSON.stringify(category.path.map(part => part.toLowerCase())),
+    category.path
+  ]));
+  // A manual activity named after a direct child category belongs in that child,
+  // e.g. "German" logged under Study should count as Study > German.
+  function resolveManualCategory(path: string[], activity: string): string[] {
+    const key = JSON.stringify([...path.map(part => part.toLowerCase()), activity.trim().toLowerCase()]);
+    return categoryPaths.get(key) ?? path;
+  }
   const periods = buildTimelinePeriods(period, hourly);
   const categoriesById = new Map<string, CategoryTotal>();
   const roots: CategoryTotal[] = [];
@@ -98,62 +115,96 @@ export function buildActivityStatistics(
     return node;
   }
 
-  for (const device of ["computer", "phone"] as const) {
-    let periodIndex = 0;
-    const deviceEvents = events.filter(event => event.device === device);
-    for (const { event, start, end, app: rawApp, title, browser, tab, filename } of
-      activitySegments(deviceEvents, period, matchTabs, matchPdfs)) {
-      const seconds = (end - start) / 1000;
-      total += seconds;
-      const matchKey = JSON.stringify([event.device, event.app, event.title, tab?.site, tab?.page, tab?.title, tab?.pdfFilename, filename]);
-      let classification = classified.get(matchKey);
-      if (!classification) {
-        classification = classifyActivity({ event, app: rawApp, title, browser, tab, filename }, rules);
-        classified.set(matchKey, classification);
-      }
-      const { app, path, volumeTitle } = classification;
+  function addActivity(
+    info: {
+      event: ActivityWatchRecord;
+      app: string;
+      title: string | null;
+      browser: string | undefined;
+      tab: ActivityWatchTab | undefined;
+      filename: string | undefined;
+    },
+    start: number,
+    end: number
+  ): void {
+    const seconds = (end - start) / 1000;
+    if (seconds <= 0) return;
+    total += seconds;
+    const { event, app: rawApp, title, browser, tab, filename } = info;
+    const matchKey = JSON.stringify([event.device, event.app, event.title, event.manualCategory, tab?.site, tab?.page, tab?.title, tab?.pdfFilename, filename]);
+    let classification = classified.get(matchKey);
+    if (!classification) {
+      classification = event.manualCategory?.length
+        ? { app: rawApp, path: resolveManualCategory(event.manualCategory, rawApp), volumeTitle: undefined }
+        : classifyActivity({ event, app: rawApp, title, browser, tab, filename }, rules);
+      classified.set(matchKey, classification);
+    }
+    const { app, path, volumeTitle } = classification;
 
-      const ancestors = path.map((_, index) => getCategory(path.slice(0, index + 1)));
-      const leaf = ancestors.at(-1)!;
-      for (const category of ancestors) category.seconds += seconds;
+    const ancestors = path.map((_, index) => getCategory(path.slice(0, index + 1)));
+    const leaf = ancestors.at(-1)!;
+    for (const category of ancestors) category.seconds += seconds;
 
-      if (periods.length) {
-        while (periodIndex < periods.length && periods[periodIndex].end <= start) periodIndex++;
-        for (let index = periodIndex; index < periods.length && periods[index].start < end; index++) {
-          const bin = periods[index];
-          const overlap = Math.min(end, bin.end) - Math.max(start, bin.start);
-          if (overlap <= 0) continue;
-          const secondsInBin = overlap / 1000;
-          for (const category of ancestors) {
-            bin.totals.set(category.id, (bin.totals.get(category.id) ?? 0) + secondsInBin);
-          }
-          let byApp = bin.applicationTotals.get(leaf.id);
-          if (!byApp) {
-            byApp = new Map();
-            bin.applicationTotals.set(leaf.id, byApp);
-          }
-          byApp.set(app, (byApp.get(app) ?? 0) + secondsInBin);
+    if (periods.length) {
+      for (let index = 0; index < periods.length && periods[index].start < end; index++) {
+        const bin = periods[index];
+        if (bin.end <= start) continue;
+        const overlap = Math.min(end, bin.end) - Math.max(start, bin.start);
+        if (overlap <= 0) continue;
+        const secondsInBin = overlap / 1000;
+        for (const category of ancestors) {
+          bin.totals.set(category.id, (bin.totals.get(category.id) ?? 0) + secondsInBin);
         }
+        let byApp = bin.applicationTotals.get(leaf.id);
+        if (!byApp) {
+          byApp = new Map();
+          bin.applicationTotals.set(leaf.id, byApp);
+        }
+        byApp.set(app, (byApp.get(app) ?? 0) + secondsInBin);
       }
+    }
 
-      let group = ranks.get(leaf.id);
-      if (!group) {
-        group = { path, apps: new Map(), titles: new Map() };
-        ranks.set(leaf.id, group);
+    let group = ranks.get(leaf.id);
+    if (!group) {
+      group = { path, apps: new Map(), titles: new Map() };
+      ranks.set(leaf.id, group);
+    }
+    addRank(group.apps, app, { label: app, seconds });
+    if (showTitles) {
+      const windowTitle = title && path[0] === "Games" ? windowTitleLabel(title, app) : title;
+      const recorded = filename ?? windowTitle ?? tab?.title ?? tab?.pdfFilename;
+      const siteLabel = path[1] === "Classroom of the Elite" && tab?.site === "animeanyway.com"
+        ? "Anime Anyway · page title unavailable" : undefined;
+      const label = recorded && app === "Spotify" && /^spotify(?: premium| free|\s*[-–—]\s*web player)?$/i.test(recorded)
+        ? `${recorded} · no track title` : volumeTitle ?? recorded ?? siteLabel ?? "No window title recorded";
+      const unrecordedTitle = !volumeTitle && !recorded && !siteLabel;
+      addRank(group.titles, JSON.stringify([app, label, unrecordedTitle]), {
+        label, app, seconds, ...(unrecordedTitle ? { unrecordedTitle: true } : {})
+      });
+    }
+  }
+
+  for (const device of ["computer", "phone"] as const) {
+    const deviceEvents = events.filter(event => event.device === device);
+    const recordedEvents = deviceEvents.filter(event => !event.manualCategory?.length);
+    const manualEvents = deviceEvents.filter(event => event.manualCategory?.length);
+    const manualIntervals = mergeRanges(manualEvents.map(event => {
+      const start = Date.parse(event.timestamp);
+      return { start, end: start + event.duration * 1000 };
+    }));
+    for (const segment of activitySegments(recordedEvents, period, matchTabs, matchPdfs)) {
+      for (const [start, end] of subtractRanges(segment.start, segment.end, manualIntervals)) {
+        addActivity(segment, start, end);
       }
-      addRank(group.apps, app, { label: app, seconds });
-      if (showTitles) {
-        const windowTitle = title && path[0] === "Games" ? windowTitleLabel(title, app) : title;
-        const recorded = filename ?? windowTitle ?? tab?.title ?? tab?.pdfFilename;
-        const siteLabel = path[1] === "Classroom of the Elite" && tab?.site === "animeanyway.com"
-          ? "Anime Anyway · page title unavailable" : undefined;
-        const label = recorded && app === "Spotify" && /^spotify(?: premium| free|\s*[-–—]\s*web player)?$/i.test(recorded)
-          ? `${recorded} · no track title` : volumeTitle ?? recorded ?? siteLabel ?? "No window title recorded";
-        const unrecordedTitle = !volumeTitle && !recorded && !siteLabel;
-        addRank(group.titles, JSON.stringify([app, label, unrecordedTitle]), {
-          label, app, seconds, ...(unrecordedTitle ? { unrecordedTitle: true } : {})
-        });
-      }
+    }
+    // A manual entry owns its exact interval: it replaces whatever was recorded there instead of
+    // shaving time off another category.
+    for (const event of manualEvents) {
+      const start = Date.parse(event.timestamp);
+      const from = Math.max(start, +period.start);
+      const to = Math.min(start + event.duration * 1000, +period.end);
+      if (to <= from) continue;
+      addActivity({ event, app: event.app ?? "", title: event.title, browser: undefined, tab: undefined, filename: undefined }, from, to);
     }
   }
 
@@ -255,16 +306,18 @@ function assignCategoryColors(roots: CategoryTotal[], categories: ReadonlyMap<st
 
   function colorChildren(parent: CategoryTotal): void {
     if (!parent.children.length) return;
-    const candidates = colorFamily(parent.color);
     const nearby = [parent.color, ...parent.children.flatMap(child => {
       const color = SUBCATEGORY_COLORS.get(child.id);
       return color ? [color] : [];
     })];
-    for (const [index, child] of parent.children.entries()) {
-      const color = SUBCATEGORY_COLORS.get(child.id) ?? (index === 0 ? parent.color : undefined);
-      child.color = color ?? distinctColor(nearby, candidates, taken);
+    for (const child of parent.children) {
+      // Distinctness only needs to hold among the children shown together; keeping the global
+      // `taken` set here made later siblings fall back to near-identical hues once the palette
+      // was exhausted by unrelated categories.
+      const color = SUBCATEGORY_COLORS.get(child.id) ?? distinctColor(nearby, CHILD_COLORS);
+      child.color = color;
       taken.add(child.color.join(","));
-      if (!color) nearby.push(child.color);
+      nearby.push(child.color);
     }
     for (const child of parent.children) colorChildren(child);
   }
@@ -328,6 +381,36 @@ function byTime(left: { seconds: number }, right: { seconds: number }): number {
   return right.seconds - left.seconds;
 }
 
+interface TimeRange {
+  start: number;
+  end: number;
+}
+
+function mergeRanges(ranges: TimeRange[]): TimeRange[] {
+  const sorted = ranges.filter(range => range.end > range.start).sort((left, right) => left.start - right.start);
+  const merged: TimeRange[] = [];
+  for (const range of sorted) {
+    const last = merged.at(-1);
+    if (last && range.start <= last.end) last.end = Math.max(last.end, range.end);
+    else merged.push({ ...range });
+  }
+  return merged;
+}
+
+function subtractRanges(start: number, end: number, ranges: TimeRange[]): Array<[number, number]> {
+  const parts: Array<[number, number]> = [];
+  let cursor = start;
+  for (const range of ranges) {
+    if (range.end <= cursor) continue;
+    if (range.start >= end) break;
+    if (range.start > cursor) parts.push([cursor, Math.min(range.start, end)]);
+    cursor = Math.max(cursor, range.end);
+    if (cursor >= end) break;
+  }
+  if (cursor < end) parts.push([cursor, end]);
+  return parts;
+}
+
 function buildTimelinePeriods(period: { start: Date; end: Date }, hourly: boolean): TimelinePeriod[] {
   if (hourly) {
     // Keep one slot per clock hour. Across DST, an absent hour is empty and a repeated hour is combined.
@@ -373,8 +456,22 @@ function* activitySegments(
   matchTabs: ReturnType<typeof createBrowserTabMatcher> | undefined,
   matchPdfs: ReturnType<typeof indexPhonePdfs>
 ) {
+  for (const event of events) {
+    if (!event.manualCategory?.length) continue;
+    const timestamp = Date.parse(event.timestamp);
+    const start = Math.max(timestamp, +period.start);
+    const end = Math.min(timestamp + event.duration * 1000, +period.end);
+    if (end > start) {
+      yield {
+        event, start, end, app: appLabel(event.app), title: event.title,
+        browser: undefined, tab: undefined, filename: undefined
+      };
+    }
+  }
+
+  const trackedEvents = events.filter(event => !event.manualCategory?.length);
   const applications = new Map<string | null, { app: string; browser: string | undefined }>();
-  for (const segment of foregroundSegments(events, +period.start, +period.end)) {
+  for (const segment of foregroundSegments(trackedEvents, +period.start, +period.end)) {
     const { event, start, end } = segment;
     let application = applications.get(event.app);
     if (!application) {
