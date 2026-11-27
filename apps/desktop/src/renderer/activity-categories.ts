@@ -2,9 +2,9 @@ import type { ActivityWatchCategory, ActivityWatchRecord, ActivityWatchTab } fro
 import { isPdfReader } from "./pdf-reading";
 
 const CLASSROOM = ["Reading", "Classroom of the Elite"];
-const MANGA = ["Reading", "Manga sites"];
-const DIGITAL_BOOKS = ["Reading", "Digital books & PDFs"];
-const MY_FILES = ["Reading", "My Files"];
+const OTHER_READING = ["Reading", "Other reading"];
+const DIGITAL_BOOKS = ["Study", "Digital Books & PDFs"];
+const MANGA = ["Browsing", "Manga"];
 const MUSIC = ["Music"];
 const WEB = ["Web Browsing"];
 const UNCATEGORIZED = ["Uncategorized"];
@@ -85,11 +85,6 @@ export function classifyActivity(
     ((browser || reader || phoneFiles || filename) && titles.some(value => CLASSROOM_BOOK.test(value)))) {
     return { path: CLASSROOM, app, volumeTitle };
   }
-  if (app === "MangaFire" || MANGA_SITE.test(site)) return { path: MANGA, app };
-  if (filename || tab?.pdfFilename || ((browser || reader || phoneFiles) && /\.(?:pdf|epub)$/i.test(title ?? ""))) {
-    return { path: DIGITAL_BOOKS, app };
-  }
-  if (phoneFiles) return { path: MY_FILES, app };
 
   const fields: Record<string, (string | null | undefined)[]> = {
     app: [event.app],
@@ -100,6 +95,23 @@ export function classifyActivity(
   const matched = rules.find(({ rule, regex }) => rule.fields.some(field =>
     fields[field]?.some(value => value && regex.test(value))));
   const web = browser || app === "Google";
+
+  // A specific series rule should beat the generic MangaFire/Comix site bucket.
+  if (app === "MangaFire" || MANGA_SITE.test(site)) {
+    if (!matched) {
+      // The phone's MangaFire wrapper reports no page title, so the series is unknown.
+      // Desktop pages always carry a title and fall back to the reading bucket.
+      return { path: statisticsCategoryPath(event.device === "phone" && !titles.length ? MANGA : OTHER_READING), app };
+    }
+    const path = matched.path[0] === "Browsing" && !web
+      ? ["Utilities", ...matched.path.slice(1)]
+      : statisticsCategoryPath(matched.path);
+    return { path, app };
+  }
+  if (filename || tab?.pdfFilename || ((browser || reader || phoneFiles) && /\.(?:pdf|epub)$/i.test(title ?? ""))) {
+    return { path: DIGITAL_BOOKS, app };
+  }
+
   if (matched) {
     // The legacy Browsing rule also covers desktop utilities.
     const path = matched.path[0] === "Browsing" && !web ? ["Utilities", ...matched.path.slice(1)] : statisticsCategoryPath(matched.path);
