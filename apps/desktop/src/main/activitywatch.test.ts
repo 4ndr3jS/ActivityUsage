@@ -73,3 +73,20 @@ it("keeps synced PDF intervals and decoded browser filenames out of app totals",
     { page: "open.spotify.com", browser: "com.android.chrome", duration: 20 }
   ]);
 });
+
+it("drops the Windows desktop shell instead of counting it as File Explorer", async () => {
+  const fetch = vi.fn(async (url: string) => {
+    const path = new URL(url).pathname;
+    if (path === "/api/0/buckets/") return Response.json([{ id: "windows", type: "currentwindow" }]);
+    return Response.json([
+      { timestamp: "2026-11-30T20:50:19Z", duration: 2880, data: { app: "explorer.exe", title: "Program Manager" } },
+      { timestamp: "2026-11-30T22:40:00Z", duration: 60, data: { app: "explorer.exe", title: "Documents" } },
+      { timestamp: "2026-11-30T22:41:00Z", duration: 60, data: { app: "brave.exe", title: "Example - Brave" } }
+    ]);
+  });
+  vi.stubGlobal("fetch", fetch);
+
+  const snapshot = await readActivityWatchData({ start: "2026-11-30T20:00:00Z", end: "2026-12-01T00:00:00Z" });
+
+  expect(snapshot.events.map(event => event.title)).toEqual(["Documents", "Example - Brave"]);
+});
