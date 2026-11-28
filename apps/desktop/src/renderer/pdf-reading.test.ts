@@ -39,7 +39,7 @@ it("attributes foreground PDF spans to Reading without adding duplicate watcher 
   const classroom = stats.categoriesById.get('["Reading","Classroom of the Elite"]')!;
   expect(stats.total).toBe(25_200);
   expect(classroom.seconds).toBe(18_000);
-  expect(stats.categoriesById.get('["Reading","My Files"]')?.seconds).toBe(3600);
+  expect(stats.categoriesById.get('["Uncategorized"]')?.seconds).toBe(7200);
   expect(rankActivity(stats, [classroom]).titles).toEqual([
     { label: title, app: "Brave", seconds: 10_800 },
     { label: filename.toUpperCase(), app: "My Files", seconds: 7200 }
@@ -59,8 +59,8 @@ it("requires desktop PDF evidence and supports native reader window titles", () 
       page: "Local file", bucketId: "aw-watcher-web-brave_other", pdfFilename: filename }]
   };
   const stats = buildActivityStatistics(snapshot.events, [], period, false, true, snapshot);
-  expect(stats.categoriesById.get('["Reading"]')?.seconds).toBe(30);
-  expect(rankActivity(stats, [stats.categoriesById.get('["Reading"]')!]).titles).toEqual([
+  expect(stats.categoriesById.get('["Study","Digital Books & PDFs"]')?.seconds).toBe(30);
+  expect(rankActivity(stats, [stats.categoriesById.get('["Study","Digital Books & PDFs"]')!]).titles).toEqual([
     { label: "Book.pdf", app: "Sumatra PDF", seconds: 30 }
   ]);
 });
