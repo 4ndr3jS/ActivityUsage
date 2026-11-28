@@ -53,7 +53,8 @@ export async function readActivityWatchData(value: unknown, api = ACTIVITYWATCH_
     connected: true,
     fetchedAt: new Date().toISOString(),
     buckets: results.map(result => result.bucket),
-    events: results.flatMap(result => result.events).sort((left, right) => Date.parse(left.timestamp) - Date.parse(right.timestamp)),
+    events: results.flatMap(result => result.events).filter(event => !isDesktopShell(event))
+      .sort((left, right) => Date.parse(left.timestamp) - Date.parse(right.timestamp)),
     tabs: results.flatMap(result => result.tabs),
     ...(range.includeBrowserTabs ? { pdfs: results.flatMap(result => result.pdfs) } : {})
   };
@@ -121,6 +122,15 @@ function isTrackedBucket(bucket: RawBucket): boolean {
 
 function isTabBucket(bucket: RawBucket): boolean {
   return bucket.type === "web.tab.current";
+}
+
+/**
+ * The Windows desktop shell reports itself as "Program Manager" under explorer.exe when no window
+ * is focused. Counting it attributed idle desktop time to File Explorer (e.g. 56 minutes of
+ * "File Explorer" from a lunch break), so the shell is not an application and is dropped.
+ */
+function isDesktopShell(record: ActivityWatchRecord): boolean {
+  return record.app?.toLowerCase() === "explorer.exe" && record.title?.toLowerCase() === "program manager";
 }
 
 async function readBucket(api: string, bucket: RawBucket, start: number | null, end: number, includeBrowserTabs: boolean): Promise<BucketReadResult> {
