@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Popover } from "@heroui/react";
 import { sliceActivitySnapshot } from "../../shared/activity-mirror";
-import type { ActivityDevice, ActivityWatchBucket, ActivityWatchCategory, ActivityWatchRange, ActivityWatchRecord, ActivityWatchSnapshot } from "../../shared/desktop-api";
+import type { ActivityDevice, ActivityWatchBucket, ActivityWatchCategory, ActivityWatchRange, ActivityWatchRecord, ActivityWatchSnapshot, ManualActivityEntry } from "../../shared/desktop-api";
 import { ChevronDownIcon, RefreshIcon, ShareIcon } from "../icons";
 import { Area } from "./dither-kit/area";
 import { AreaChart } from "./dither-kit/area-chart";
@@ -32,6 +32,7 @@ const EMPTY_EVENTS: ActivityWatchRecord[] = [];
 const DEFAULT_HISTORY_DAYS = 30;
 const WINDOW_TITLES_KEY = "activityusage.activity.showTitles";
 const SUBCATEGORY_COLORS_KEY = "activityusage.activity.distinctSubcategoryColors";
+const MANUAL_ACTIVITIES_KEY = "activityusage.activity.manualEntries";
 
 interface Period {
   start: Date;
@@ -83,6 +84,7 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
   const autoRequestRunning = useRef(false);
   const [snapshots, setSnapshots] = useState<ReadonlyMap<string, ActivityWatchSnapshot>>(() => new Map());
   const [categoryRules, setCategoryRules] = useState<ActivityWatchCategory[]>([]);
+  const [manualActivities, setManualActivities] = useState<ManualActivityEntry[]>(readManualActivities);
   const [rulesStatus, setRulesStatus] = useState<"loading" | "ready" | "error">("loading");
   const [readSnapshot] = useState(() => createActivitySnapshotCache(
     range => window.usageAtlas.getActivityWatchData(range), setSnapshots
@@ -106,6 +108,28 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
     const timer = window.setTimeout(() => setNotice(null), 4000);
     return () => window.clearTimeout(timer);
   }, [notice]);
+
+  useEffect(() => {
+    if (!android) return undefined;
+    let active = true;
+    void window.usageAtlas.getSyncedManualActivityEntries().then(entries => {
+      if (!active || entries.length === 0) return;
+      setManualActivities(current => {
+        const merged = new Map(entries.map(entry => [entry.id, entry]));
+        for (const entry of current) merged.set(entry.id, entry);
+        return [...merged.values()].sort((left, right) => Date.parse(left.timestamp) - Date.parse(right.timestamp));
+      });
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [android]);
+
+  useEffect(() => {
+    try { window.localStorage.setItem(MANUAL_ACTIVITIES_KEY, JSON.stringify(manualActivities)); } catch { /* Keep the current session usable if storage is disabled. */ }
+    if (android) return;
+    void window.usageAtlas.saveManualActivityEntries(manualActivities).catch(() => {
+      setNotice("Manual activity could not be copied to the phone sync folder.");
+    });
+  }, [android, manualActivities]);
 
   const timelinePosition = view === "statistics" ? timelinePath.at(-1) : undefined;
   const timelineSpan = timelinePosition?.spans[timelinePosition.index];
@@ -243,11 +267,23 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
   const statisticsPeriod = useHistoryForStatistics ? historyPeriod : period;
   const statisticsHourly = !useHistoryForStatistics && singleDay;
   const rulesLoaded = rulesStatus !== "loading";
+  const statisticsEvents = useMemo(() => [
+    ...(statisticsSnapshot?.events ?? EMPTY_EVENTS),
+    ...manualActivities.map((entry): ActivityWatchRecord => ({
+      timestamp: entry.timestamp,
+      duration: entry.hours * 3600,
+      device: "computer",
+      bucketId: "manual-activity",
+      app: entry.activity,
+      title: entry.activity,
+      manualCategory: entry.category
+    }))
+  ], [manualActivities, statisticsSnapshot]);
   const statistics = useMemo(() => {
     if (!statisticsSnapshot || !rulesLoaded) return null;
-    return buildActivityStatistics(filterEvents(statisticsSnapshot.events, device), categoryRules,
+    return buildActivityStatistics(filterEvents(statisticsEvents, device), categoryRules,
       statisticsPeriod, statisticsHourly, showTitles, statisticsSnapshot);
-  }, [categoryRules, device, rulesLoaded, showTitles, statisticsHourly, statisticsPeriod, statisticsSnapshot]);
+  }, [categoryRules, device, rulesLoaded, showTitles, statisticsEvents, statisticsHourly, statisticsPeriod, statisticsSnapshot]);
   const peakDay = visibleDays.reduce<DayActivity | null>((peak, day) => !peak || day.combined > peak.combined ? day : peak, null);
   const periodLabel = labelPeriod(period, singleDay, calendarDay);
   const navigatorLabel = timelinePeriod || range === 1 || periodOffset < 0 ? periodLabel : formatPeriodLabel(range);
@@ -263,6 +299,28 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
   function updatePreference(key: string, next: boolean, setter: (value: boolean) => void): void {
     setter(next);
     try { window.localStorage.setItem(key, next ? "1" : "0"); } catch { /* Keep the current session usable if storage is disabled. */ }
+  }
+
+  function addManualActivity(input: { activity: string; category: string[]; hours: number }): boolean {
+    const now = Date.now();
+    const dayStart = new Date();
+    dayStart.setHours(0, 0, 0, 0);
+    const durationMs = input.hours * 3_600_000;
+    if (durationMs > now - dayStart.getTime()) return false;
+    const next: ManualActivityEntry[] = [...manualActivities, {
+      id: crypto.randomUUID(),
+      activity: input.activity.trim(),
+      category: [...input.category],
+      hours: input.hours,
+      timestamp: new Date(now - durationMs).toISOString()
+    }];
+    try {
+      window.localStorage.setItem(MANUAL_ACTIVITIES_KEY, JSON.stringify(next));
+    } catch {
+      return false;
+    }
+    setManualActivities(next);
+    return true;
   }
 
   function selectDay(day: string): void {
@@ -399,7 +457,8 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
             distinctSubcategoryColors={distinctSubcategoryColors}
             onToggleSubcategoryColors={() => updatePreference(SUBCATEGORY_COLORS_KEY, !distinctSubcategoryColors, setDistinctSubcategoryColors)}
             onSelectPeriod={openTimelinePeriod} onReturnToRange={timelinePosition ? returnToTimelineRange : undefined}
-            onToggleTitles={() => updatePreference(WINDOW_TITLES_KEY, !showTitles, setShowTitles)} />}
+            onToggleTitles={() => updatePreference(WINDOW_TITLES_KEY, !showTitles, setShowTitles)}
+            onAddManualActivity={addManualActivity} />}
           {view === "insights" && <InsightsView days={visibleDays} hours={hourProfile} apps={apps} summary={summary} />}
           <footer className="activity-dashboard__footer">
             <span>{visibleEvents.length.toLocaleString()} recorded events · {periodLabel}</span>
@@ -848,4 +907,19 @@ function formatDuration(seconds: number): string {
 
 function readPreference(key: string, fallback = false): boolean {
   try { const value = window.localStorage.getItem(key); return value === null ? fallback : value === "1"; } catch { return fallback; }
+}
+
+function readManualActivities(): ManualActivityEntry[] {
+  try {
+    const value: unknown = JSON.parse(window.localStorage.getItem(MANUAL_ACTIVITIES_KEY) ?? "[]");
+    if (!Array.isArray(value)) return [];
+    return value.filter((entry): entry is ManualActivityEntry => Boolean(entry &&
+      typeof entry.id === "string" && typeof entry.activity === "string" &&
+      Array.isArray(entry.category) && entry.category.length > 0 &&
+      entry.category.every((part: unknown) => typeof part === "string" && part.trim().length > 0) &&
+      typeof entry.hours === "number" && Number.isFinite(entry.hours) && entry.hours > 0 &&
+      typeof entry.timestamp === "string" && Number.isFinite(Date.parse(entry.timestamp))));
+  } catch {
+    return [];
+  }
 }
