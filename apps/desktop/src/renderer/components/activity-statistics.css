@@ -63,6 +63,30 @@
 .activity-statistics .activity-statistics__status { padding: 0 3px; }
 
 .activity-statistics__detail-heading { margin: 8px 2px 0; }
+.activity-stat-manual { padding: 16px 18px; }
+.activity-stat-manual__form {
+  display: grid;
+  grid-template-columns: minmax(160px, 1.4fr) minmax(170px, 1fr) minmax(100px, .55fr) auto;
+  align-items: end;
+  gap: 12px;
+  margin-top: 14px;
+}
+.activity-stat-manual__form label { min-width: 0; display: grid; gap: 6px; color: var(--activity-secondary); font-size: 11px; }
+.activity-stat-manual__form input, .activity-stat-manual__form select {
+  width: 100%;
+  min-width: 0;
+  height: 38px;
+  border: 1px solid var(--separator);
+  border-radius: 8px;
+  padding: 0 10px;
+  color: var(--foreground);
+  background: var(--default);
+  font: inherit;
+  font-size: 12px;
+}
+.activity-stat-manual__form input::placeholder { color: var(--activity-tertiary); }
+.activity-stat-manual__submit { min-height: 38px; padding-inline: 14px; background: var(--default); color: var(--foreground); }
+.activity-stat-manual__error { margin-top: 10px; color: #ff9b9b; font-size: 12px; }
 .activity-statistics__filter {
   min-width: 0;
   display: flex;
@@ -325,4 +349,6 @@ button.activity-stat-rank__entry { width: 100%; min-height: 34px; align-items: c
   .activity-statistics__charts, .activity-statistics__details { grid-template-columns: minmax(0, 1fr); }
   .activity-statistics__detail-heading { flex-wrap: wrap; }
   .activity-statistics__filter { flex-wrap: wrap; }
+  .activity-stat-manual__form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .activity-stat-manual__form > :first-child { grid-column: 1 / -1; }
 }
