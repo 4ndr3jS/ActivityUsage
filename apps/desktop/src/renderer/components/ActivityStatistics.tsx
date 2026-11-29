@@ -29,6 +29,7 @@ interface StatisticsControls {
   onToggleSubcategoryColors(): void;
   onSelectPeriod(index: number): void;
   onReturnToRange?(): void;
+  onAddManualActivity(input: { activity: string; category: string[]; hours: number }): boolean;
 }
 
 export function ActivityStatistics({ stats, ...props }: StatisticsControls & { stats: Statistics | null }): React.JSX.Element {
@@ -37,7 +38,7 @@ export function ActivityStatistics({ stats, ...props }: StatisticsControls & { s
 }
 
 function StatisticsContent({ stats, hourly, allDevices, rulesFailed, showTitles, distinctSubcategoryColors,
-  onToggleTitles, onToggleSubcategoryColors, onSelectPeriod, onReturnToRange }:
+  onToggleTitles, onToggleSubcategoryColors, onSelectPeriod, onReturnToRange, onAddManualActivity }:
   StatisticsControls & { stats: Statistics }): React.JSX.Element {
   const [categoryChoice, setCategoryChoice] = useState<CategoryTotal | null>(null);
   const [appName, setAppName] = useState<string | null>(null);
@@ -113,7 +114,78 @@ function StatisticsContent({ stats, hourly, allDevices, rulesFailed, showTitles,
           empty="No window titles were recorded in this selection." hideTitles={!showTitles} />
       </RankCard>
     </div>
+    <ManualActivityForm categories={options} onSubmit={onAddManualActivity} />
   </div>;
+}
+
+function ManualActivityForm({ categories, onSubmit }: {
+  categories: CategoryTotal[];
+  onSubmit(input: { activity: string; category: string[]; hours: number }): boolean;
+}): React.JSX.Element {
+  const [categoryId, setCategoryId] = useState("");
+  const [newCategory, setNewCategory] = useState("");
+  const [activity, setActivity] = useState("");
+  const [hours, setHours] = useState("");
+  const [error, setError] = useState("");
+  const createCategory = categoryId === "__new__";
+
+  function submit(event: React.FormEvent<HTMLFormElement>): void {
+    event.preventDefault();
+    const name = activity.trim();
+    const selectedCategory = categories.find(category => category.id === categoryId);
+    const category = createCategory ? newCategory.trim() : selectedCategory?.path.at(-1);
+    const amount = Number(hours);
+    const dayStart = new Date();
+    dayStart.setHours(0, 0, 0, 0);
+    const elapsedHours = (Date.now() - dayStart.getTime()) / 3_600_000;
+    if (!name || !category || !Number.isFinite(amount) || amount <= 0 || amount > elapsedHours) {
+      setError(amount > elapsedHours
+        ? "Enter a duration that fits within today's elapsed time."
+        : "Enter an activity, category, and duration.");
+      return;
+    }
+    const categoryPath = createCategory ? [category] : selectedCategory!.path;
+    if (!onSubmit({ activity: name, category: categoryPath, hours: amount })) {
+      setError("This activity could not be saved on this device.");
+      return;
+    }
+    setActivity("");
+    setHours("");
+    setError("");
+  }
+
+  return <section className="activity-glass-card activity-stat-card activity-stat-manual">
+    <header className="activity-stat-card__heading">
+      <div><h3>Log today's activity</h3><p>Manual hours count as computer activity; 110% is deducted from computer Web Browsing first, then phone browsing if needed.</p></div>
+    </header>
+    <form className="activity-stat-manual__form" onSubmit={submit}>
+      <label>
+        <span>Activity</span>
+        <input autoComplete="off" maxLength={100} onChange={event => setActivity(event.target.value)}
+          placeholder="What did you work on?" required value={activity} />
+      </label>
+      <label>
+        <span>Category</span>
+        <select onChange={event => setCategoryId(event.target.value)} required value={categoryId}>
+          <option disabled value="">Choose a category</option>
+          {categories.map(category => <option key={category.id} value={category.id}>{category.path.join(" › ")}</option>)}
+          <option value="__new__">Create a new category…</option>
+        </select>
+      </label>
+      {createCategory && <label>
+        <span>New category</span>
+        <input autoComplete="off" maxLength={60} onChange={event => setNewCategory(event.target.value)}
+          placeholder="Category name" required value={newCategory} />
+      </label>}
+      <label className="activity-stat-manual__hours">
+        <span>Hours</span>
+        <input inputMode="decimal" max={24} min={0.25} onChange={event => setHours(event.target.value)}
+          placeholder="e.g. 1.5" required step={0.25} type="number" value={hours} />
+      </label>
+      <button className="activity-stat-card__action activity-stat-manual__submit" type="submit">Add activity</button>
+    </form>
+    {error && <p className="activity-stat-manual__error" role="alert">{error}</p>}
+  </section>;
 }
 
 interface ChartCategory {
