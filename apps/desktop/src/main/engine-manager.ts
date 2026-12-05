@@ -95,6 +95,9 @@ export class EngineManager {
 
   async shutdown(): Promise<void> {
     this.shuttingDown = true;
+    if (this.starting) {
+      try { await this.starting; } catch { /* startup failure is already recorded */ }
+    }
     if (!this.transport) {
       this.setStatus("stopped");
       return;
@@ -149,6 +152,7 @@ export class EngineManager {
       exit: (code) => this.handleExit(transport, code)
     }).then(() => {
       this.transport = transport;
+      this.restartCount = 0;
       this.record("TypeScript utility engine ready");
       this.setStatus("ready");
     }).catch((error: unknown) => {

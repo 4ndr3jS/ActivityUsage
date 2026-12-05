@@ -105,6 +105,7 @@ interface MutableSession extends MutableBreakdown {
 const DEFAULT_HISTORY_DAYS = 90;
 const DEFAULT_MAX_FILES = 5_000;
 const DEFAULT_MAX_LINE_BYTES = 1024 * 1024;
+const MAX_CACHE_RECORDS = 100_000;
 const MAX_PROJECTS = 200;
 const MAX_SESSIONS = 250;
 /** Model Ã— day rows, trimmed smallest-first so the busiest models keep every day. */
@@ -119,6 +120,7 @@ export class LocalUsageScanner implements AnalyticsScanner {
   private readonly maxLineBytes: number;
   private readonly pricingCatalogLoader?: (context: AnalyticsScanContext) => Promise<PricingCatalog>;
   private readonly cache = new Map<string, FileCacheEntry>();
+  private cacheRecords = 0;
   private catalogRevision = "";
 
   constructor(options: LocalUsageScannerOptions = {}) {
@@ -138,13 +140,16 @@ export class LocalUsageScanner implements AnalyticsScanner {
       : emptyPricingCatalog();
     if (catalog.revision !== this.catalogRevision) {
       this.cache.clear();
+      this.cacheRecords = 0;
       this.catalogRevision = catalog.revision;
     }
     const roots = localUsageRoots(provider, this.environment, this.homeDirectory);
     const discovery = await discoverJsonlFiles(roots, this.maxFiles, context.signal);
     const activeFiles = new Set(discovery.files);
-    for (const cachedPath of this.cache.keys()) {
-      if (!activeFiles.has(cachedPath)) this.cache.delete(cachedPath);
+    for (const [cachedPath, entry] of this.cache) {
+      if (activeFiles.has(cachedPath)) continue;
+      this.cache.delete(cachedPath);
+      this.cacheRecords -= entry.records.length;
     }
 
     const parsed: ParsedFile[] = new Array(discovery.files.length);
@@ -214,8 +219,23 @@ export class LocalUsageScanner implements AnalyticsScanner {
     const parsed = provider === "codex"
       ? await parseCodexFile(file, signal, this.maxLineBytes, catalog)
       : await parseClaudeFile(file, signal, this.maxLineBytes, catalog);
+    const previous = this.cache.get(file);
+    if (previous) this.cacheRecords -= previous.records.length;
+    this.cache.delete(file);
     this.cache.set(file, { ...parsed, size: metadata.size, modifiedAt: metadata.mtimeMs });
+    this.cacheRecords += parsed.records.length;
+    this.trimCache();
     return parsed;
+  }
+
+  private trimCache(): void {
+    while (this.cacheRecords > MAX_CACHE_RECORDS && this.cache.size > 1) {
+      const oldest = this.cache.keys().next().value;
+      if (oldest === undefined) return;
+      const entry = this.cache.get(oldest);
+      this.cache.delete(oldest);
+      if (entry) this.cacheRecords -= entry.records.length;
+    }
   }
 }
 
@@ -817,9 +837,9 @@ export function buildAnalytics(
 
   return {
     collection: {
-      events: allRecords,
+      events: inRange,
       parserVersion: USAGE_PARSER_VERSION,
-      pricingVersion: allRecords.find(record => record.pricingVersion)?.pricingVersion ?? null,
+      pricingVersion: inRange.find(record => record.pricingVersion)?.pricingVersion ?? null,
       timeZone, coverageStart, coverageEnd,
       status: partial ? "partial" : records.length ? "available" : "no_data",
       filesScanned, recordsProcessed: records.length, reasonCode: error?.code ?? null

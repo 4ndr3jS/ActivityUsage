@@ -298,7 +298,8 @@ export class EngineService {
         id: adapter.id,
         name: adapter.name,
         enabled: this.enabled.get(providerID) ?? true,
-        windows: provider.source === "provider_quota" ? provider.windows : firstWindows(provider.windows, persisted.storedToday?.payload.windows, previous?.windows),
+        windows: provider.source === "provider_quota" || provider.source === "cursor_app"
+          ? provider.windows : firstWindows(provider.windows, persisted.storedToday?.payload.windows, previous?.windows),
         identity: provider.source === "provider_quota" ? provider.identity : provider.identity ?? persisted.storedToday?.payload.identity ?? previous?.identity ?? null,
         credits: provider.source === "provider_quota" ? provider.credits : provider.credits ?? persisted.storedToday?.payload.credits ?? previous?.credits ?? null,
         analytics: this.withAnalyticsFailure(providerID, persisted.composed ?? provider.analytics)
@@ -400,7 +401,7 @@ function persistLiveHistory(
       now,
       live
     });
-    const storedToday = history.get(providerID, accountKey, localCalendarDay(now));
+    const storedToday = history.get(providerID, accountKey, localCalendarDay(now, timeZone));
     return { composed: composed ?? live.analytics, storedToday };
   } catch (error) {
     noteHistoryError("persist", error);
@@ -411,7 +412,7 @@ function persistLiveHistory(
         "compose"
       ),
       storedToday: safeHistory(
-        () => history.get(providerID, accountKey, localCalendarDay(now)),
+        () => history.get(providerID, accountKey, localCalendarDay(now, timeZone)),
         null,
         "read"
       )

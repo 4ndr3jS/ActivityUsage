@@ -35,6 +35,12 @@ export function configureAutoUpdates(hooks: AutoUpdateHooks = {}): DesktopUpdate
   };
   let initialTimer: NodeJS.Timeout | undefined;
   let timer: NodeJS.Timeout | undefined;
+  let watchdog: NodeJS.Timeout | undefined;
+
+  function clearWatchdog(): void {
+    if (watchdog) clearTimeout(watchdog);
+    watchdog = undefined;
+  }
 
   function publish(patch: Partial<DesktopUpdateState>): void {
     state = { ...state, error: null, ...patch };
@@ -44,9 +50,11 @@ export function configureAutoUpdates(hooks: AutoUpdateHooks = {}): DesktopUpdate
   function stopChecking(): void {
     clearTimeout(initialTimer);
     clearInterval(timer);
+    clearWatchdog();
   }
 
   function failed(error: unknown): void {
+    clearWatchdog();
     console.error(`Update check failed: ${redactUpdateError(error instanceof Error ? error.message : "unknown")}`);
     publish({ status: "error", error: "Unable to update. Check your connection and try again." });
   }
@@ -59,6 +67,9 @@ export function configureAutoUpdates(hooks: AutoUpdateHooks = {}): DesktopUpdate
       return state;
     }
     publish({ status: "checking", availableVersion: null });
+    clearWatchdog();
+    watchdog = setTimeout(() => failed(new Error("Update check timed out")), 45_000);
+    watchdog.unref();
     hooks.capture?.("desktop_update_checked");
     try {
       if (feedURL) {
@@ -74,6 +85,7 @@ export function configureAutoUpdates(hooks: AutoUpdateHooks = {}): DesktopUpdate
         const version = latestPublishedVersion(await response.json());
         if (!version) throw new Error("The release feed did not contain a valid version");
         const available = compareVersions(version, currentVersion) > 0;
+        clearWatchdog();
         publish({ status: available ? "available" : "current", availableVersion: available ? version : null });
         if (available) hooks.capture?.("desktop_update_available");
       }
@@ -86,11 +98,16 @@ export function configureAutoUpdates(hooks: AutoUpdateHooks = {}): DesktopUpdate
   if (enabled) {
     if (feedURL) {
       autoUpdater.on("update-available", () => {
+        clearWatchdog();
         hooks.capture?.("desktop_update_available");
         publish({ status: "downloading" });
       });
-      autoUpdater.on("update-not-available", () => publish({ status: "current", availableVersion: null }));
+      autoUpdater.on("update-not-available", () => {
+        clearWatchdog();
+        publish({ status: "current", availableVersion: null });
+      });
       autoUpdater.on("update-downloaded", (_event, _notes, releaseName) => {
+        clearWatchdog();
         hooks.capture?.("desktop_update_downloaded");
         stopChecking();
         hooks.onUpdateReady?.(() => autoUpdater.quitAndInstall());

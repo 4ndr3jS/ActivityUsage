@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg5" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#061327"/>
+      <stop offset=".55" stop-color="#0a1f3c"/>
+      <stop offset="1" stop-color="#0b2c46"/>
+    </linearGradient>
+    <radialGradient id="halo5" cx="45%" cy="45%" r="62%">
+      <stop offset="0" stop-color="#2ee6a1" stop-opacity=".26"/>
+      <stop offset=".55" stop-color="#3b8cff" stop-opacity=".10"/>
+      <stop offset="1" stop-color="#3b8cff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="bar5a" x1="0" y1="740" x2="0" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2f7bff"/>
+      <stop offset="1" stop-color="#63d6ff"/>
+    </linearGradient>
+    <linearGradient id="bar5b" x1="0" y1="740" x2="0" y2="340" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#18b887"/>
+      <stop offset="1" stop-color="#5bffca"/>
+    </linearGradient>
+    <linearGradient id="bar5c" x1="0" y1="740" x2="0" y2="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7e5cff"/>
+      <stop offset="1" stop-color="#b49aff"/>
+    </linearGradient>
+    <linearGradient id="pulse5" x1="290" y1="600" x2="720" y2="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#4bd8ff"/>
+      <stop offset=".5" stop-color="#43f0b7"/>
+      <stop offset="1" stop-color="#b9ffdc"/>
+    </linearGradient>
+    <filter id="glow5" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="14" result="b"/>
+      <feMerge>
+        <feMergeNode in="b"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <rect width="1024" height="1024" rx="220" fill="url(#bg5)"/>
+  <rect width="1024" height="1024" rx="220" fill="url(#halo5)"/>
+  <rect x="18" y="18" width="988" height="988" rx="204" fill="none" stroke="#ffffff" stroke-opacity=".10" stroke-width="3"/>
+
+  <g filter="url(#glow5)">
+    <rect x="282" y="482" width="112" height="258" rx="56" fill="url(#bar5a)"/>
+    <rect x="456" y="342" width="112" height="398" rx="56" fill="url(#bar5b)"/>
+    <rect x="630" y="422" width="112" height="318" rx="56" fill="url(#bar5c)"/>
+  </g>
+
+  <path d="M 266 618 H 338 L 378 526 L 424 668 L 470 556 H 548 L 602 476 H 716" fill="none" stroke="url(#pulse5)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="716" cy="476" r="17" fill="#dcfff2"/>
+  <circle cx="716" cy="476" r="39" fill="none" stroke="#9dffdf" stroke-opacity=".28" stroke-width="4"/>
+</svg>

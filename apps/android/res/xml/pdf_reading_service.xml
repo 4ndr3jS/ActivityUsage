@@ -1,7 +1,8 @@
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
   android:accessibilityEventTypes="typeWindowStateChanged|typeWindowsChanged|typeWindowContentChanged"
   android:accessibilityFeedbackType="feedbackGeneric"
-  android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows"
+  android:accessibilityFlags="flagReportViewIds"
+  android:packageNames="com.samsung.android.app.notes"
   android:canRetrieveWindowContent="true"
   android:description="@string/pdf_reading_description"
   android:notificationTimeout="100" />

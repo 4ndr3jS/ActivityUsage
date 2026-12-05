@@ -135,6 +135,20 @@ export async function readCodexRateLimits(signal: AbortSignal): Promise<unknown>
       "credentials_missing",
       "Codex CLI is not installed. Install Codex and sign in, then refresh."
     )));
+    child.stdin.on("error", () => finish(new ProviderError(
+      "provider_error",
+      "Codex closed its input before returning usage.",
+      true
+    )));
+    const send = (message: Record<string, unknown>): void => {
+      if (settled || !child.stdin.writable) {
+        finish(new ProviderError("provider_error", "Codex closed its input before returning usage.", true));
+        return;
+      }
+      child.stdin.write(JSON.stringify(message) + "\n", error => {
+        if (error) finish(new ProviderError("provider_error", "Codex closed its input before returning usage.", true));
+      });
+    };
     child.on("exit", (code) => {
       if (!settled) finish(new ProviderError(
         "provider_error",
@@ -152,20 +166,16 @@ export async function readCodexRateLimits(signal: AbortSignal): Promise<unknown>
       while (newline >= 0 && !settled) {
         const line = buffer.slice(0, newline).trim();
         buffer = buffer.slice(newline + 1);
-        if (line) handleMessage(
-          line,
-          (message) => child.stdin.write(JSON.stringify(message) + "\n"),
-          finish
-        );
+        if (line) handleMessage(line, send, finish);
         newline = buffer.indexOf("\n");
       }
     });
 
-    child.stdin.write(JSON.stringify({
+    send({
       method: "initialize",
       id: 0,
       params: { clientInfo: { name: "activityusage", title: "Activity Usage", version: DESKTOP_VERSION } }
-    }) + "\n");
+    });
   });
 }
 

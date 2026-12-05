@@ -30,7 +30,7 @@ abstract class ReadingTrackingService extends AccessibilityService {
         @Override
         public void onReceive(Context context, Intent intent) {
             if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
-                update(null, SystemClock.elapsedRealtime());
+                update(null, null, SystemClock.elapsedRealtime());
                 handler.removeCallbacks(inspect);
                 handler.removeCallbacks(refresh);
             } else {
@@ -43,6 +43,7 @@ abstract class ReadingTrackingService extends AccessibilityService {
     private KeyguardManager keyguard;
     private boolean receiverRegistered;
     private String title;
+    private String url;
     private long startedAt;
     private long startedElapsed;
     private long lastSeen;
@@ -50,6 +51,7 @@ abstract class ReadingTrackingService extends AccessibilityService {
     protected abstract String trackedPackage();
     protected abstract String readTitle(AccessibilityNodeInfo root);
     protected abstract ActivityWatchOutbox createOutbox();
+    protected String currentUrl() { return null; }
     protected long inspectionDelayMs() { return 120; }
 
     @Override
@@ -77,7 +79,7 @@ abstract class ReadingTrackingService extends AccessibilityService {
 
     @Override
     public void onInterrupt() {
-        update(null, SystemClock.elapsedRealtime());
+        update(null, null, SystemClock.elapsedRealtime());
         handler.removeCallbacks(inspect);
         handler.removeCallbacks(refresh);
     }
@@ -86,33 +88,54 @@ abstract class ReadingTrackingService extends AccessibilityService {
     public void onDestroy() {
         handler.removeCallbacksAndMessages(null);
         if (receiverRegistered) {
-            update(null, SystemClock.elapsedRealtime());
+            update(null, null, SystemClock.elapsedRealtime());
             unregisterReceiver(screen);
-            io.execute(outbox::close);
+            if (outbox != null) io.execute(outbox::close);
         }
         io.shutdown();
         super.onDestroy();
     }
 
     private void scheduleInspection() {
-        if (!handler.hasCallbacks(inspect)) handler.postDelayed(inspect, inspectionDelayMs());
+        // While a title is active, the 5-second sampler owns the cadence. Content
+        // changes must not drive a root/BFS traversal every 120-700 ms.
+        if (handler.hasCallbacks(refresh) || handler.hasCallbacks(inspect)) return;
+        handler.postDelayed(inspect, inspectionDelayMs());
     }
 
     private void inspectViewer() {
         handler.removeCallbacks(refresh);
         long now = SystemClock.elapsedRealtime();
-        String current = power.isInteractive() && !keyguard.isKeyguardLocked() ? readActiveTitle() : null;
-        update(current, now);
-        if (current != null) handler.postDelayed(refresh, SAMPLE_MS);
+        boolean unlocked = power.isInteractive() && !keyguard.isKeyguardLocked();
+        String current = unlocked ? readActiveTitle() : null;
+        update(current, current == null ? null : currentUrl(), now);
+        // A temporarily hidden toolbar (or a focused Chrome URL bar) must not stop
+        // the sampler; keep probing while the tracked app is still in front.
+        if (unlocked && (current != null || trackedWindow())) handler.postDelayed(refresh, SAMPLE_MS);
     }
 
     private String readActiveTitle() {
         AccessibilityNodeInfo root = getRootInActiveWindow();
-        return root != null && root.getPackageName() != null && trackedPackage().contentEquals(root.getPackageName())
-            ? readTitle(root) : null;
+        if (root == null) return null;
+        try {
+            return root.getPackageName() != null && trackedPackage().contentEquals(root.getPackageName())
+                ? readTitle(root) : null;
+        } finally {
+            root.recycle();
+        }
     }
 
-    private void update(String next, long now) {
+    private boolean trackedWindow() {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return false;
+        try {
+            return root.getPackageName() != null && trackedPackage().contentEquals(root.getPackageName());
+        } finally {
+            root.recycle();
+        }
+    }
+
+    private void update(String next, String nextUrl, long now) {
         if (title != null) {
             boolean gap = now - lastSeen > MAX_GAP_MS;
             boolean changed = !title.equals(next);
@@ -120,13 +143,16 @@ abstract class ReadingTrackingService extends AccessibilityService {
                 long end = gap ? lastSeen : now;
                 long duration = end - startedElapsed;
                 String saved = title;
+                String savedUrl = url;
                 long timestamp = startedAt;
-                if (duration > 0) io.execute(() -> outbox.record(timestamp, duration, saved));
+                if (duration > 0) io.execute(() -> outbox.record(timestamp, duration, saved, savedUrl));
                 title = null;
+                url = null;
             }
         }
         if (next != null && title == null) {
             title = next;
+            url = nextUrl;
             startedAt = System.currentTimeMillis();
             startedElapsed = now;
         }

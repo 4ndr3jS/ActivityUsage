@@ -11,6 +11,7 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -25,6 +26,7 @@ final class LocalWebViewClient extends WebViewClient {
     static final String KEY = "activitywatch_api_key";
     static final String SYNC_FOLDER = "activityusage_sync_folder";
     private static final String SYNC_FILE = "activityusage-history.json.gz";
+    private static final String CATEGORY_RULES_FILE = "activity-category-rules.json";
     private static final String API_ROOT = "http://127.0.0.1:5600/api/0";
     private static final String PROXY = "/activitywatch";
     private static final Map<String, String> TYPES = Map.of(
@@ -34,10 +36,23 @@ final class LocalWebViewClient extends WebViewClient {
     );
     private final Context context;
     private final SharedPreferences preferences;
+    private final Runnable onRendererGone;
 
-    LocalWebViewClient(Context context, SharedPreferences preferences) {
+    LocalWebViewClient(Context context, SharedPreferences preferences, Runnable onRendererGone) {
         this.context = context.getApplicationContext();
         this.preferences = preferences;
+        this.onRendererGone = onRendererGone;
+    }
+
+    @Override
+    public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+        onRendererGone.run();
+        return true;
+    }
+
+    @Override
+    public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError error) {
+        if (request.isForMainFrame()) view.postDelayed(() -> view.loadUrl(START_PAGE), 1_000);
     }
 
     @Override
@@ -54,9 +69,10 @@ final class LocalWebViewClient extends WebViewClient {
         if (path == null) return error(404, "Not Found");
         if ("/synced-activity".equals(path)) return readSyncedActivity(request.getRequestHeaders().get("X-Snapshot-Version"));
         if (path.startsWith(PROXY + "/")) return readActivityWatch(path.substring(PROXY.length()), uri.getEncodedQuery());
-        if (!path.equals("/index.html") && !path.equals("/activityusage.png") && !path.matches("/assets/[A-Za-z0-9_.-]+")) {
+        if (!path.equals("/index.html") && !path.equals("/activityusage.png") && !path.startsWith("/assets/")) {
             return error(404, "Not Found");
         }
+        if (path.contains("/../") || path.endsWith("/..")) return error(404, "Not Found");
         try {
             String type = TYPES.getOrDefault(path.substring(path.lastIndexOf('.') + 1), "application/octet-stream");
             String encoding = type.startsWith("text/") ? "UTF-8" : null;
@@ -70,8 +86,37 @@ final class LocalWebViewClient extends WebViewClient {
         return "https".equals(uri.getScheme()) && HOST.equals(uri.getHost()) && uri.getPort() == -1;
     }
 
-    private WebResourceResponse readSyncedActivity(String cachedVersion) {
+    static String readCategoryRules(Context context, SharedPreferences preferences) {
         String folder = preferences.getString(SYNC_FOLDER, "");
+        if (folder.isEmpty()) return "";
+        Uri tree = Uri.parse(folder);
+        Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
+        String[] columns = { Document.COLUMN_DISPLAY_NAME, Document.COLUMN_DOCUMENT_ID, Document.COLUMN_SIZE };
+        try (Cursor cursor = context.getContentResolver().query(children, columns, null, null, null)) {
+            while (cursor != null && cursor.moveToNext()) {
+                if (!CATEGORY_RULES_FILE.equals(cursor.getString(0))) continue;
+                long size = cursor.getLong(2);
+                if (size <= 0 || size > 256 * 1024) return "";
+                Uri file = DocumentsContract.buildDocumentUriUsingTree(tree, cursor.getString(1));
+                try (InputStream input = context.getContentResolver().openInputStream(file)) {
+                    if (input == null) return "";
+                    ByteArrayOutputStream output = new ByteArrayOutputStream();
+                    byte[] buffer = new byte[8192];
+                    int read;
+                    while ((read = input.read(buffer)) != -1) {
+                        if (output.size() + read > 256 * 1024) return "";
+                        output.write(buffer, 0, read);
+                    }
+                    return new String(output.toByteArray(), StandardCharsets.UTF_8);
+                }
+            }
+        } catch (IOException | IllegalArgumentException | SecurityException exception) {
+            return "";
+        }
+        return "";
+    }
+
+    private WebResourceResponse readSyncedActivity(String cachedVersion) {        String folder = preferences.getString(SYNC_FOLDER, "");
         if (folder.isEmpty()) return error(404, "Sync folder not set");
         Uri tree = Uri.parse(folder);
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
@@ -81,7 +126,8 @@ final class LocalWebViewClient extends WebViewClient {
                 if (!SYNC_FILE.equals(cursor.getString(0))) continue;
                 long modified = cursor.getLong(2);
                 long size = cursor.getLong(3);
-                if (size <= 0 || size > 32L * 1024 * 1024) break;
+                if (size > 32L * 1024 * 1024) return error(413, "History file is too large");
+                if (size <= 0) break;
                 String version = modified + "-" + size;
                 if (version.equals(cachedVersion)) return error(204, "Unchanged");
                 Uri file = DocumentsContract.buildDocumentUriUsingTree(tree, cursor.getString(1));
@@ -102,7 +148,7 @@ final class LocalWebViewClient extends WebViewClient {
         HttpURLConnection connection = null;
         try {
             String endpoint = query == null ? path : path + "?" + query;
-            connection = open(endpoint, preferences.getString(KEY, ""));
+            connection = open(endpoint, TokenVault.read(context, preferences));
             int status = connection.getResponseCode();
             if (status < 200 || status >= 300) {
                 connection.disconnect();

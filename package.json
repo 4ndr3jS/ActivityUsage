@@ -9,7 +9,9 @@
   ],
   "scripts": {
     "build": "turbo run build",
-    "check": "node --test tooling/*.test.mjs && turbo run lint typecheck test build",
+    "generate:contracts": "node tooling/generate-usage-contract.mjs",
+    "check:contracts": "node tooling/generate-usage-contract.mjs --check",
+    "check": "node --test tooling/*.test.mjs && node tooling/generate-usage-contract.mjs --check && turbo run lint typecheck test build",
     "dev": "turbo run dev --env-mode=loose",
     "lint": "turbo run lint",
     "test": "node --test tooling/*.test.mjs && turbo run test",

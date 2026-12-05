@@ -1,3 +1,5 @@
+# Standalone companion APK. Do not install this over a merged ActivityWatch + Syncthing + Activity Usage app.
+# See AGENTS.md and apps/android/README.md for build guidance.
 [CmdletBinding()]
 param(
     [string]$AndroidSdk = $env:ANDROID_HOME,
@@ -12,6 +14,9 @@ if (-not $Jdk) { throw 'Set JAVA_HOME or pass -Jdk for JDK 21.' }
 if (-not $BuildTools) { $BuildTools = Join-Path $AndroidSdk 'build-tools\36.0.0' }
 
 $platformJar = Join-Path $AndroidSdk 'platform\android-36\android.jar'
+if (-not (Test-Path -LiteralPath $platformJar)) {
+    $platformJar = Join-Path $AndroidSdk 'platforms\android-36\android.jar'
+}
 $java = Join-Path $Jdk 'bin\java.exe'
 $javac = Join-Path $Jdk 'bin\javac.exe'
 $jar = Join-Path $Jdk 'bin\jar.exe'
@@ -50,6 +55,7 @@ New-Item -ItemType Directory -Force -Path $web, $classes, $dex, "$resources\draw
 try {
     Push-Location $desktop
     try {
+        Invoke-BuildStep 'bun' @('run', 'typecheck')
         Invoke-BuildStep 'bun' @('x', 'vite', 'build', '--config', 'vite.renderer.config.ts', '--outDir', $web, '--emptyOutDir')
     } finally { Pop-Location }
 
@@ -68,6 +74,9 @@ try {
     Invoke-BuildStep $zipalign @('-f', '4', $unsigned, $aligned)
 
     if (-not (Test-Path -LiteralPath $keystore)) {
+        if (Test-Path -LiteralPath $apk) {
+            throw "The signing key is missing but an APK already exists at $apk. Restore out/local.keystore before rebuilding."
+        }
         Invoke-BuildStep $keytool @('-genkeypair', '-keystore', $keystore, '-storepass', 'android', '-keypass', 'android',
             '-alias', 'local', '-keyalg', 'RSA', '-keysize', '2048', '-validity', '10000', '-dname', 'CN=Activity Usage Local Android')
     }

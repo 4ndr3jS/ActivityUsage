@@ -44,6 +44,10 @@ export function createCursorAdapter(options: CursorAdapterOptions = {}): Provide
     id: "cursor",
     name: "Cursor",
     isAvailable: () => fileExists(databasePath),
+    capacityAccountKey: async () => {
+      try { return cursorCredential(databasePath, sqliteFactory, new Date()).userID; }
+      catch { return null; }
+    },
     refresh: (context) => refreshCursor(context, databasePath, sqliteFactory, options)
   };
 }

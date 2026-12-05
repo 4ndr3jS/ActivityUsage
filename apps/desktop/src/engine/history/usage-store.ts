@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { StatisticsStore } from "./statistics-store";
 import { readHistoryDayPayload } from "./payload";
-import { previewModelRecovery } from "./usage-payload";
+import { previewModelRecovery, stableId } from "./usage-payload";
 import {
   canonicalUsage,
   sameUsage,
@@ -70,6 +70,23 @@ export class UsageStore {
   selectAccount(owner: string): void {
     this.setSetting("owner", owner);
   }
+  /** Move markers left by a signed-out import onto the account that just signed in. */
+  claimAnonymousImportMarkers(owner: string): void {
+    if (!owner) return;
+    const from = `collection-pending:${stableId("")}:`;
+    const to = `collection-pending:${stableId(owner)}:`;
+    this.transaction(() => {
+      for (const row of this.db.all("SELECT key,value FROM usage_setting WHERE key LIKE ?", [`${from}%`])) {
+        const key = `${to}${String(row.key).slice(from.length)}`;
+        this.db.run(
+          "INSERT INTO usage_setting(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+          [key, String(row.value)]
+        );
+        this.db.run("DELETE FROM usage_setting WHERE key = ?", [String(row.key)]);
+      }
+    });
+  }
+
   claimLocal(): void {
     const owner = this.owner;
     if (!owner) throw new Error("Sign in before saving.");
@@ -79,6 +96,13 @@ export class UsageStore {
         if (!local) continue;
         // Reconcile overlapping local collection through the normal revision checks.
         const existing = this.get(local.record.recordId);
+        if (existing && !sameUsage(existing.record, local.record) &&
+          (existing.revision === 0 || existing.localVersion > existing.savedVersion)) {
+          // Never overwrite unpublished owner data with a pre-sign-in copy. Keep the
+          // anonymous version in the archive so the claim still does not destroy it.
+          this.archive({ ...local, owner });
+          continue;
+        }
         this.put(local.record, local.details);
         if (
           existing &&
@@ -128,12 +152,15 @@ export class UsageStore {
       });
   }
   put(record: UsageRecord, details: string | null = null, owner = this.owner): LocalRecord {
+    record = validateUsageRecord(record);
     if (record.kind === "usage_day" && details) {
       const source = readHistoryDayPayload(details);
       record = (source && previewModelRecovery(record, source)) || record;
     }
     const existing = this.get(record.recordId, owner);
-    if (existing && (details !== existing.details || !sameUsage(existing.record, record))) this.archive(existing);
+    const meaningfulDetailsChange = details !== existing?.details
+      && !sameDetailsIgnoringCapturedAt(existing?.details ?? null, details);
+    if (existing && (meaningfulDetailsChange || !sameUsage(existing.record, record))) this.archive(existing);
     if (existing && sameUsage(existing.record, record)) {
       if (details !== existing.details || existing.saveError)
         this.db.run("UPDATE usage_record SET details = ?, save_error = NULL WHERE owner = ? AND id = ?", [
@@ -290,6 +317,9 @@ export class UsageStore {
     this.db.run("INSERT OR IGNORE INTO usage_record_history VALUES (?,?,?,?,?,?)", [
       local.owner, local.record.recordId, fingerprint, payload, local.details, new Date().toISOString()
     ]);
+    this.db.run(`DELETE FROM usage_record_history WHERE owner = ? AND id = ? AND rowid NOT IN (
+      SELECT rowid FROM usage_record_history WHERE owner = ? AND id = ? ORDER BY archived_at DESC, rowid DESC LIMIT 20
+    )`, [local.owner, local.record.recordId, local.owner, local.record.recordId]);
   }
   transaction<T>(operation: () => T): T {
     this.db.exec("BEGIN IMMEDIATE");
@@ -303,6 +333,20 @@ export class UsageStore {
     }
   }
 }
+function sameDetailsIgnoringCapturedAt(left: string | null, right: string | null): boolean {
+  if (left === right) return true;
+  if (left === null || right === null) return false;
+  try {
+    const a = JSON.parse(left) as Record<string, unknown>;
+    const b = JSON.parse(right) as Record<string, unknown>;
+    delete a.capturedAt;
+    delete b.capturedAt;
+    return JSON.stringify(a) === JSON.stringify(b);
+  } catch {
+    return false;
+  }
+}
+
 function decode(row: Record<string, unknown>): LocalRecord {
   const conflict = row.conflict ? JSON.parse(String(row.conflict)) as CloudRecord : null;
   if (conflict) validateUsageRecord(conflict.record);

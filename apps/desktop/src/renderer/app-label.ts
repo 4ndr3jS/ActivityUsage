@@ -5,14 +5,12 @@ const APP_NAMES: Record<string, string> = {
   "com.sec.android.app.myfiles": "My Files", "com.samsung.android.app.notes": "Samsung Notes",
   explorer: "File Explorer", windowsterminal: "Windows Terminal", powershell: "PowerShell",
   pwsh: "PowerShell", cmd: "Command Prompt", code: "Visual Studio Code",
-  chatgpt: "ChatGPT", activityusage: "Activity Usage", samplegame: "Sample Game", samplegameeac: "Sample Game",
-  sample battle: "Sample Battle", samplebattleclient: "Sample Battle", spotify: "Spotify",
+  chatgpt: "ChatGPT", activityusage: "Activity Usage", spotify: "Spotify",
   syncthingfork: "Syncthing Fork", onedrive: "OneDrive", onenote: "OneNote",
   steamwebhelper: "Steam", discord: "Discord", obs64: "OBS Studio", obs: "OBS Studio",
-  samplevideoapp: "SampleVideoApp", samplereader: "SampleReader", oneuihome: "One UI Home",
   youtube: "YouTube", whatsapp: "WhatsApp", activitywatch: "ActivityWatch", awqt: "ActivityWatch",
   github: "GitHub", opencode: "OpenCode", opencodedesktop: "OpenCode",
-  sampleshooter: "Sample Shooter", codeblocks: "Code::Blocks", epicgameslauncher: "Epic Games Launcher",
+  codeblocks: "Code::Blocks", epicgameslauncher: "Epic Games Launcher",
   taskmgr: "Task Manager", winword: "Microsoft Word", excel: "Microsoft Excel",
   powerpnt: "Microsoft PowerPoint", mspaint: "Paint", msteams: "Microsoft Teams", teams: "Microsoft Teams",
   devenv: "Visual Studio", msedgewebview2: "Microsoft Edge WebView2", javaw: "Java", java: "Java",
@@ -27,7 +25,6 @@ export function appLabel(raw: string | null): string {
   if (typeof packageLabel === "string") return packageLabel;
   // Android package IDs sometimes arrive without an app's friendly label.
   if (/^(com|org|net|io)\.[\w.]+$/.test(name)) name = name.split('.').pop()!;
-  if (/^sample battle(?:client)?(?:$|[-_ ])/i.test(name)) return "Sample Battle";
   name = name.replace(/(?:[-_ ](?:win(?:32|64)?|x64|x86|shipping|release|debug))+$/i, "");
   const known = APP_NAMES[name.replace(/[-_\s]/g, "").toLowerCase()];
   if (typeof known === "string") return known;

@@ -2,10 +2,11 @@ import { Worker } from "node:worker_threads";
 import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
 
 export type SqliteRow = Record<string, unknown>;
+export type SqliteParameters = SQLInputValue[] | Record<string, SQLInputValue>;
 
 export interface ReadonlySqliteDatabase {
-  all(sql: string, parameters?: SQLInputValue[]): SqliteRow[];
-  get(sql: string, parameters?: SQLInputValue[]): SqliteRow | null;
+  all(sql: string, parameters?: SqliteParameters): SqliteRow[];
+  get(sql: string, parameters?: SqliteParameters): SqliteRow | null;
   close(): void;
 }
 
@@ -13,13 +14,30 @@ export interface ReadonlySqliteFactory {
   open(databasePath: string): ReadonlySqliteDatabase;
 }
 
-export interface SqliteOperation { sql: string; parameters: SQLInputValue[]; }
+export interface SqliteOperation { sql: string; parameters: SqliteParameters; }
 
 export interface WritableSqliteDatabase extends ReadonlySqliteDatabase {
   commit(operations: SqliteOperation[]): Promise<void>;
   close(): Promise<void>;
-  run(sql: string, parameters?: SQLInputValue[]): void;
+  run(sql: string, parameters?: SqliteParameters): void;
   exec(sql: string): void;
+}
+
+function all(statement: StatementSync, parameters: SqliteParameters): SqliteRow[] {
+  return (Array.isArray(parameters)
+    ? statement.all(...parameters)
+    : statement.all(parameters)) as SqliteRow[];
+}
+
+function get(statement: StatementSync, parameters: SqliteParameters): SqliteRow | null {
+  return (Array.isArray(parameters)
+    ? statement.get(...parameters)
+    : statement.get(parameters)) as SqliteRow | undefined ?? null;
+}
+
+function run(statement: StatementSync, parameters: SqliteParameters): void {
+  if (Array.isArray(parameters)) statement.run(...parameters);
+  else statement.run(parameters);
 }
 
 export class NodeReadonlySqliteFactory implements ReadonlySqliteFactory {
@@ -30,10 +48,8 @@ export class NodeReadonlySqliteFactory implements ReadonlySqliteFactory {
     });
     database.exec("PRAGMA query_only = ON; PRAGMA busy_timeout = 250;");
     return {
-      all: (sql, parameters = []) => database.prepare(sql).all(...parameters) as SqliteRow[],
-      get: (sql, parameters = []) => (
-        database.prepare(sql).get(...parameters) as SqliteRow | undefined
-      ) ?? null,
+      all: (sql, parameters = []) => all(database.prepare(sql), parameters),
+      get: (sql, parameters = []) => get(database.prepare(sql), parameters),
       close: () => database.close()
     };
   }
@@ -64,12 +80,10 @@ export function openWritableSqlite(databasePath: string): WritableSqliteDatabase
     return statement;
   };
   return {
-    all: (sql, parameters = []) => prepare(sql).all(...parameters) as SqliteRow[],
-    get: (sql, parameters = []) => (
-      prepare(sql).get(...parameters) as SqliteRow | undefined
-    ) ?? null,
+    all: (sql, parameters = []) => all(prepare(sql), parameters),
+    get: (sql, parameters = []) => get(prepare(sql), parameters),
     run: (sql, parameters = []) => {
-      prepare(sql).run(...parameters);
+      run(prepare(sql), parameters);
     },
     exec: (sql) => database.exec(sql),
     commit: async operations => {
@@ -77,7 +91,7 @@ export function openWritableSqlite(databasePath: string): WritableSqliteDatabase
       if (writer) return writer.commit(operations);
       database.exec("BEGIN IMMEDIATE");
       try {
-        for (const operation of operations) prepare(operation.sql).run(...operation.parameters);
+        for (const operation of operations) run(prepare(operation.sql), operation.parameters);
         database.exec("COMMIT");
       } catch (error) { database.exec("ROLLBACK"); throw error; }
     },
@@ -112,6 +126,9 @@ function createSqliteWriter(filename: string, ready: () => void, failed: () => v
         return statement;
       };
       const checkpoint = db.prepare("PRAGMA wal_checkpoint(PASSIVE)");
+      const run = (statement, parameters) => {
+        if (Array.isArray(parameters)) statement.run(...parameters); else statement.run(parameters);
+      };
       let timer;
       const schedule = () => {
         clearTimeout(timer);
@@ -123,7 +140,7 @@ function createSqliteWriter(filename: string, ready: () => void, failed: () => v
         try {
           db.exec("BEGIN IMMEDIATE");
           try {
-            for (const operation of message.operations) prepare(operation.sql).run(...operation.parameters);
+            for (const operation of message.operations) run(prepare(operation.sql), operation.parameters);
             db.exec("COMMIT");
           } catch (error) { db.exec("ROLLBACK"); throw error; }
           parentPort.postMessage({ id: message.id, error: null });

@@ -19,16 +19,16 @@ const snapshot = (events: ActivityWatchRecord[], fetchedAt: string): ActivityWat
 it("keeps desktop events from the mirror and phone events from the fresher local server", () => {
   const mirrored = snapshot([
     event("2026-12-01T10:00:00Z", "computer", "brave.exe"),
-    event("2026-12-01T10:01:00Z", "phone", "SampleVideoApp")
+    event("2026-12-01T10:01:00Z", "phone", "Example App")
   ], "2026-12-01T11:34:00Z");
   const local = snapshot([
-    event("2026-12-01T16:00:00Z", "phone", "SampleVideoApp"),
+    event("2026-12-01T16:00:00Z", "phone", "Example App"),
     event("2026-12-01T16:30:00Z", "phone", "Activity Usage")
   ], "2026-12-01T17:28:00Z");
 
   const merged = mergeWithLocalPhone(mirrored, local);
 
-  expect(merged.events.map(e => e.app)).toEqual(["brave.exe", "SampleVideoApp", "Activity Usage"]);
+  expect(merged.events.map(e => e.app)).toEqual(["brave.exe", "Example App", "Activity Usage"]);
   expect(merged.events.filter(e => e.device === "phone")).toHaveLength(2);
   expect(merged.events.filter(e => e.device === "computer")).toHaveLength(1);
   expect(merged.fetchedAt).toBe("2026-12-01T17:28:00Z");
@@ -39,15 +39,15 @@ it("keeps desktop events from the mirror and phone events from the fresher local
 it("does not duplicate events already present in the mirror", () => {
   const mirrored = snapshot([
     event("2026-12-01T10:00:00Z", "computer", "brave.exe"),
-    event("2026-12-01T10:01:00Z", "phone", "SampleVideoApp")
+    event("2026-12-01T10:01:00Z", "phone", "Example App")
   ], "2026-12-01T11:34:00Z");
   const local = snapshot([
-    event("2026-12-01T10:01:00Z", "phone", "SampleVideoApp"),
-    event("2026-12-01T17:00:00Z", "phone", "SampleVideoApp")
+    event("2026-12-01T10:01:00Z", "phone", "Example App"),
+    event("2026-12-01T17:00:00Z", "phone", "Example App")
   ], "2026-12-01T17:28:00Z");
 
   const merged = mergeWithLocalPhone(mirrored, local);
 
   expect(merged.events).toHaveLength(3);
-  expect(merged.events.filter(e => e.app === "SampleVideoApp")).toHaveLength(2);
+  expect(merged.events.filter(e => e.app === "Example App")).toHaveLength(2);
 });

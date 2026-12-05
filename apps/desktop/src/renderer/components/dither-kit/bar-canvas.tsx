@@ -66,11 +66,14 @@ export function BarCanvas() {
   // mid-render tears under Strict Mode / concurrent rendering.
   const state = useRef(ctx)
   const targetsRef = useRef(targets)
+  const lastTargetsRef = useRef(targets)
   const schedulerRef = useRef<CanvasScheduler | undefined>(undefined)
   useEffect(() => {
     state.current = ctx
     targetsRef.current = targets
-    schedulerRef.current?.invalidate()
+    const full = lastTargetsRef.current !== targets
+    lastTargetsRef.current = targets
+    schedulerRef.current?.invalidate(full)
   })
 
   useEffect(() => {

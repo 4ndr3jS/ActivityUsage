@@ -12,7 +12,9 @@ import { isPdfFilename, pageAddress, pdfFilenameFromUrl } from "./browser-page";
 
 const ACTIVITYWATCH_API = "http://127.0.0.1:5600/api/0";
 const PDF_BUCKET_TYPE = "document.pdf.current";
+const MANUAL_BUCKET_TYPE = "activityusage.manual";
 const MAX_RANGE_MS = 366 * 24 * 60 * 60 * 1000;
+const MAX_EVENTS_PER_READ = 300_000;
 
 interface RawBucket extends Record<string, unknown> {
   id?: unknown;
@@ -48,13 +50,28 @@ export async function readActivityWatchData(value: unknown, api = ACTIVITYWATCH_
   const sources = buckets.filter(bucket => isTrackedBucket(bucket) ||
     (range.includeBrowserTabs && (isTabBucket(bucket) || isPdfBucket(bucket))));
   const results = await Promise.all(sources.map(bucket => readBucket(api, bucket, start, end, range.includeBrowserTabs === true)));
+  const eventCount = results.reduce((total, result) => total + result.events.length, 0);
+  if (eventCount > MAX_EVENTS_PER_READ) {
+    throw new Error("This ActivityWatch range contains too many events. Choose a shorter range.");
+  }
+  const latestManual = new Map<string, ActivityWatchRecord>();
+  for (const event of results.flatMap(result => result.events)) {
+    if (!event.manualId) continue;
+    const previous = latestManual.get(event.manualId);
+    const version = event.manualUpdatedAt ?? Date.parse(event.timestamp);
+    const previousVersion = previous?.manualUpdatedAt ?? (previous ? Date.parse(previous.timestamp) : -Infinity);
+    if (!previous || version >= previousVersion) latestManual.set(event.manualId, event);
+  }
+  const events = results.flatMap(result => result.events)
+    .filter(event => !isDesktopShell(event))
+    .filter(event => !event.manualId || latestManual.get(event.manualId) === event)
+    .sort((left, right) => Date.parse(left.timestamp) - Date.parse(right.timestamp));
 
   return {
     connected: true,
     fetchedAt: new Date().toISOString(),
     buckets: results.map(result => result.bucket),
-    events: results.flatMap(result => result.events).filter(event => !isDesktopShell(event))
-      .sort((left, right) => Date.parse(left.timestamp) - Date.parse(right.timestamp)),
+    events,
     tabs: results.flatMap(result => result.tabs),
     ...(range.includeBrowserTabs ? { pdfs: results.flatMap(result => result.pdfs) } : {})
   };
@@ -115,6 +132,7 @@ function isPdfBucket(bucket: RawBucket): boolean {
 
 function isTrackedBucket(bucket: RawBucket): boolean {
   if (isPdfBucket(bucket) || isTabBucket(bucket)) return false;
+  if (bucket.type === MANUAL_BUCKET_TYPE) return true;
   const id = asString(bucket.id) ?? "";
   const type = asString(bucket.type) ?? "";
   return /currentwindow|aw-watcher-android|android/i.test(`${id} ${type}`);
@@ -156,8 +174,19 @@ async function readBucket(api: string, bucket: RawBucket, start: number | null, 
       if (!isRecord(row)) continue;
       const record = normalizeEvent(row, id, device, start, end);
       if (!record) continue;
-      if (keepEvents) events.push(record);
       const data = isRecord(row.data) ? row.data : {};
+      if (type === MANUAL_BUCKET_TYPE) {
+        if (Array.isArray(data.category)) {
+          const category = data.category.filter((part): part is string =>
+            typeof part === "string" && Boolean(part.trim()) && part.length <= 60).slice(0, 8);
+          if (category.length) record.manualCategory = category;
+        }
+        if (typeof data.manualId === "string" && data.manualId.length <= 100) record.manualId = data.manualId;
+        if (typeof data.manualUpdatedAt === "number" && Number.isFinite(data.manualUpdatedAt)) {
+          record.manualUpdatedAt = data.manualUpdatedAt;
+        }
+      }
+      if (keepEvents) events.push(record);
       if (keepPdfs && typeof data.filename === "string" && isPdfFilename(data.filename)) {
         pdfs.push({ timestamp: record.timestamp, duration: record.duration, bucketId: id, filename: data.filename });
       }
@@ -204,7 +233,7 @@ function normalizeEvent(
 
 function bucketDevice(bucket: RawBucket): ActivityDevice {
   const text = [bucket.id, bucket.hostname, bucket.type].map(value => asString(value) ?? "").join(" ").toLowerCase();
-  return /android|phone|samsung|synced-from/.test(text) ? "phone" : "computer";
+  return /android|phone|synced-from/.test(text) ? "phone" : "computer";
 }
 
 function firstString(...values: unknown[]): string | null {

@@ -1,21 +1,30 @@
 # Repository guidelines
 
-## Coding approach
+## Architecture
 
-- Do not preserve backward compatibility.
-- Choose the simplest implementation that fully meets the current requirements.
-- Prefer established, well-maintained libraries over custom implementations when possible.
+- Desktop: Electron app in `apps/desktop`; reads local ActivityWatch at `http://127.0.0.1:5600`.
+- Categories and subcategories come from the ActivityWatch category API. The app ships no personal taxonomy.
+- Optional user rules live in `activity-category-rules.json` under the app's user-data directory on desktop, or the selected sync folder on Android. The bundled file is `apps/desktop/config/activity-category-rules.example.json`.
+- The Android app in `apps/android` is the standalone companion. The user's merged ActivityWatch + Syncthing build is produced outside this repository; never install the standalone APK over the merged app.
+- Manual activity uses minutes in the UI and stores hours internally. Entries may span midnight and accept decimal minutes.
 
-## Local Windows installation
+## Privacy
 
-- When working on the user's Windows workstation, finish desktop app changes by updating the local Activity Usage installation and verifying that the desktop shortcut launches the updated build.
+- Never commit personal category names, activity titles, game/anime/site mappings, manual entries, ActivityWatch exports, databases, or machine-specific paths.
+- Keep local rules, manual entries, mirrors, and exports outside the repository. `.gitignore` covers the known filenames, but verify with `git status` before committing.
+- Tests and fixtures must use synthetic names such as `Example`, `Work`, `Browser`, and `Sample App`.
+- Bundled defaults must stay empty examples; add real rules only through the user-local file.
+- Machine-specific agent notes belong in `AGENTS.local.md`, which is ignored.
 
-## Hard-won lessons on this workstation
+## Build and verify
 
-- **Never round-trip text files through PowerShell `Get-Content | Set-Content`.** It decodes UTF-8 as ANSI and corrupts `–`, `—`, `·`, `’`, and other non-ASCII characters in source and regexes. Use the edit tool, or `[IO.File]::ReadAllText/WriteAllText` with `[Text.UTF8Encoding]::new($false)`.
-- **Check provider entitlements before designing on them.** Cloudflare R2 was not enabled on this account; the relay had to be rebuilt on Workers KV. Confirm the capability first.
-- **Batch rebuilds.** A desktop change costs a 4–6 minute electron-forge/Squirrel cycle and an Android change costs a build + install + relaunch. Collect all taxonomy, color, and logic changes, verify them with one data script, then build once. Do not rebuild per request.
-- **Check `adb devices` before building or installing the APK.** The phone drops off USB; a disconnected install silently wastes a build.
-- **The Android renderer staging must delete stale `index-*.js` / `index-*.css`.** The build script now does this and fails if more than one bundle remains.
-- **Verify behaviour against the real data pipeline** (ActivityWatch API, the phone's `test.db`, `usagestats`) before declaring a fix, but do not over-verify cosmetic or mechanical changes.
+- Desktop: run `bun run check`, then `bun run desktop:package`.
+- Android companion: check `adb devices` first. Install with `adb install -r`; never uninstall, because the signing key and app data must be preserved.
+- Verify against real data: desktop ActivityWatch on `5600`, phone embedded ActivityWatch on `5601` via `adb forward`, and the phone `test.db`/UsageStats history. Do not trust UI cache alone.
+- Never round-trip text through PowerShell `Get-Content | Set-Content`; it corrupts UTF-8. Use the edit/write tools or .NET UTF-8 APIs.
+- Batch rebuilds. Desktop packaging and Android builds take several minutes; collect changes and build once.
 
+## Coding
+
+- Prefer the simplest implementation that fully meets the current requirements.
+- Do not add backward-compatibility layers unless the current task requires them.

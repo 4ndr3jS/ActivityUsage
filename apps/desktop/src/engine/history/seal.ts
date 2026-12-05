@@ -185,7 +185,7 @@ function upsertTodayDraft(
     credits: capacity.credits
   };
   if ((isEmptyHistoryPayload(withWindows) || withWindows.status === "no_data") && previous && hasUsageTotals(previous.payload)) {
-    if (capacity.windows.length === 0) return;
+    if (capacity.windows.length === 0 && capacity.identity === null && capacity.credits === null) return;
     options.store.upsertDraft(options.providerId, options.accountKey, today, {
       ...previous.payload,
       windows: capacity.windows,
@@ -211,7 +211,8 @@ function upsertTodayCapacityOnly(
   capacity: Pick<HistoryDayPayload, "windows" | "identity" | "credits">,
   previous: ReturnType<HistoryStore["get"]>
 ): void {
-  if (!previous || capacity.windows.length === 0 || options.live.error) return;
+  if (!previous || options.live.error) return;
+  if (capacity.windows.length === 0 && capacity.identity === null && capacity.credits === null) return;
   options.store.upsertDraft(options.providerId, options.accountKey, today, {
     ...previous.payload,
     windows: capacity.windows,

@@ -2,7 +2,7 @@ import type { HistoryDayPayload, HistoryDayRecord, UsageTotals } from "@activity
 import { validateUsageRecord, type UsageDay } from "@activityusage/contracts/usage";
 import { describe, expect, it } from "vitest";
 import { emptyUsageTotals } from "./payload";
-import { previewModelRecovery, toUsageDay } from "./usage-payload";
+import { capacityWindows, previewModelRecovery, toCapacity, toUsageDay } from "./usage-payload";
 
 function totals(count: number): UsageTotals {
   return { ...emptyUsageTotals(), inputTokens: count, totalTokens: count, requests: 1 };
@@ -63,5 +63,30 @@ describe("private model preservation", () => {
     const record = savedOther(row);
     expect(previewModelRecovery(record, row.payload)?.models?.[0].modelKey).toBe("unknown");
     expect(previewModelRecovery({ ...record, models: null }, row.payload)).toBeNull();
+  });
+});
+
+describe("capacity conversion", () => {
+  it("carries credits through a capacity-only snapshot", () => {
+    const row = history();
+    row.payload.credits = { remaining: 12, unit: "credits" };
+    const capacity = toCapacity(row, "replica");
+    expect(capacity).toMatchObject({ credits: { remaining: 12, unit: "credits" } });
+  });
+
+  it("parses hyphenated durations and clamps legacy percentages", () => {
+    const row = history();
+    row.payload.windows = [{ kind: "session", label: "5-hour", usedPercent: 150, remainingPercent: 0, resetAt: null }];
+    const capacity = toCapacity(row, "replica")!;
+    expect(capacity.windows[0]).toMatchObject({ labelKey: "duration", durationMinutes: 300, usedPercent: 100 });
+    expect(capacityWindows(capacity)[0]).toMatchObject({ label: "5 hours", usedPercent: 100 });
+  });
+
+  it("does not let an empty quota-metrics array hide legacy windows", () => {
+    const row = history();
+    row.payload.quotaMetrics = [];
+    row.payload.windows = [{ kind: "weekly", label: "Weekly", usedPercent: 25, remainingPercent: 75, resetAt: null }];
+    const capacity = toCapacity(row, "replica")!;
+    expect(capacityWindows(capacity)).toMatchObject([{ kind: "weekly", usedPercent: 25 }]);
   });
 });

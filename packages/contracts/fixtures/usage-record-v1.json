@@ -6,9 +6,9 @@
     "providerId": "codex",
     "kind": "usage_day",
     "localDay": "2026-09-04",
-    "timeZone": "Asia/Kolkata",
+    "timeZone": "UTC",
     "dayState": "open",
-    "observedAt": "2026-09-04T05:00:00Z",
+    "observedAt": "2026-09-04T11:00:00Z",
     "collectionMethod": "local_activity",
     "status": "available",
     "totals": {
@@ -24,7 +24,7 @@
     "hourly": [
       {
         "localHour": 10,
-        "utcStart": "2026-09-04T04:30:00Z",
+        "utcStart": "2026-09-04T10:30:00Z",
         "totals": {
           "inputTokens": 1000,
           "cachedInputTokens": 200,

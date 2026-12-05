@@ -40,8 +40,8 @@ describe("browser activity", () => {
       tab(desktopWeb, "Desktop page", 1, 20),
       tab("other-phone", "Other phone", 1, 20, "com.android.chrome")
     ], [
-      bucket("phone", "samsung", "currentwindow", "phone"),
-      bucket(phoneWeb, "samsung", "web.tab.current", "phone"),
+      bucket("phone", "phonehost", "currentwindow", "phone"),
+      bucket(phoneWeb, "phonehost", "web.tab.current", "phone"),
       bucket("other-phone", "other", "web.tab.current", "phone"),
       bucket(desktopWeb, "pc", "web.tab.current")
     ]);

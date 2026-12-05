@@ -4,7 +4,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CloudProfileStatus, CloudStatus, LeaderboardGlance } from "../../shared/desktop-api";
 import type { CloudAccountState } from "../profile-state";
-import { AppShell } from "./AppShell";
 import { ProfilePage } from "./ProfilePage";
 import { RecapShare } from "./RecapShare";
 
@@ -211,22 +210,6 @@ describe("Profile page", () => {
   });
 });
 
-describe("Profile rail button", () => {
-  it("carries a dot until the page is opened", () => {
-    const html = shell(true);
-
-    expect(html).toContain('aria-label="Public profile · New"');
-    expect(html).toContain('data-badge="true"');
-  });
-
-  it("is plain once seen", () => {
-    const html = shell(false);
-
-    expect(html).toContain('aria-label="Public profile"');
-    expect(html).not.toContain('data-badge="true"');
-  });
-});
-
 const account = { id: "user_1", email: "ada@example.com" };
 
 function status(signedIn: CloudStatus["account"], profile: CloudProfileStatus): CloudStatus {
@@ -264,13 +247,5 @@ function render(cloudStatus: CloudStatus | null, leaderboard: LeaderboardGlance 
   const cloud: CloudAccountState = { status: cloudStatus, profile: cloudStatus?.profile ?? null, pending: null, error: null, act: vi.fn() };
   return renderToStaticMarkup(
     <ProfilePage cloud={cloud} leaderboard={leaderboard} onOpenExternal={vi.fn()} onOpenSettings={vi.fn()} snapshot={snapshot} today="2026-07-17" />
-  );
-}
-
-function shell(profileBadge: boolean): string {
-  return renderToStaticMarkup(
-    <AppShell engineStatus="ready" noticeCount={0} onNavigate={vi.fn()} profileBadge={profileBadge} route="day">
-      <p>Page</p>
-    </AppShell>
   );
 }

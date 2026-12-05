@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { readLimitedText } from "../platform/http";
 
 export const MODELS_DEV_URL = "https://models.dev/api.json";
 export const MODELS_DEV_PROVIDER_OPENAI = "openai";
@@ -143,10 +144,10 @@ async function fetchModelsDev(fetchImplementation: FetchImplementation, signal: 
   if (!response.ok) throw new Error(`models.dev HTTP ${response.status}`);
   const declaredLength = Number(response.headers.get("content-length"));
   if (Number.isFinite(declaredLength) && declaredLength > MAXIMUM_BYTES) {
+    await response.body?.cancel();
     throw new Error("models.dev response is too large.");
   }
-  const text = await response.text();
-  if (Buffer.byteLength(text, "utf8") > MAXIMUM_BYTES) throw new Error("models.dev response is too large.");
+  const text = await readLimitedText(response, MAXIMUM_BYTES, "models.dev");
   return JSON.parse(text) as unknown;
 }
 

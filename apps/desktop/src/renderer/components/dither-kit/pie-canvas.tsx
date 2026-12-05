@@ -44,10 +44,13 @@ export function PieCanvas({ expandOnHover = true, fillOnSelection = false }: {
   const { width, height } = ctx.plot
   const { cols, rows } = backingSize(width, height)
   const state = useRef(ctx)
+  const lastRevisionRef = useRef(ctx.revision)
   const schedulerRef = useRef<CanvasScheduler | undefined>(undefined)
   useEffect(() => {
     state.current = ctx
-    schedulerRef.current?.invalidate()
+    const full = lastRevisionRef.current !== ctx.revision
+    lastRevisionRef.current = ctx.revision
+    schedulerRef.current?.invalidate(full)
   })
 
   useEffect(() => {

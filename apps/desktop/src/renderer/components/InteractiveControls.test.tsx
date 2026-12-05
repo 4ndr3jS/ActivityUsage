@@ -12,19 +12,18 @@ describe("desktop interactive controls", () => {
       </AppShell>,
     );
 
-    expect(html).toContain('<nav aria-label="Main navigation"');
-    expect(html).toContain('<nav aria-label="App controls"');
+    expect(html).toContain('<nav aria-label="Device activity pages"');
+    expect(html).toContain('<nav aria-label="App settings"');
   });
 
-  it("counts open health notices on the diagnostics rail button", () => {
+  it("keeps the settings rail button available", () => {
     const html = renderToStaticMarkup(
       <AppShell engineStatus="ready" noticeCount={2} onNavigate={vi.fn()} route="day">
         <p>Dashboard</p>
       </AppShell>,
     );
 
-    expect(html).toContain('aria-label="Diagnostics: Ready · 2 notices"');
-    expect(html).toContain('data-notices="true"');
+    expect(html).toContain('aria-label="Settings"');
   });
 
   it("uses the real buttons as tooltip triggers without nested controls", () => {

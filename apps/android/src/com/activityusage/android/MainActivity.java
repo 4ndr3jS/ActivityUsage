@@ -27,19 +27,27 @@ import android.window.OnBackInvokedDispatcher;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
     private static final int SAVE_EXPORT = 1;
     private static final int CHOOSE_SYNC_FOLDER = 2;
     private static final String WATCH_PACKAGE = "net.activitywatch.android";
+    private static final String MANUAL_ACTIVITY_KEY = "manual_activity_entries";
+    private static final String MANUAL_SYNCED_VERSIONS_KEY = "manual_activity_synced_versions";
     private static final int MAX_EXPORT_SIZE = 15 * 1024 * 1024;
+    private static final int MAX_MANUAL_ENTRIES_SIZE = 1_024 * 1_024;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private SharedPreferences preferences;
     private WebView webView;
     private String pendingExport;
     private AlertDialog connectionDialog;
+    private ActivityWatchOutbox manualOutbox;
 
     @Override
     public void onCreate(Bundle state) {
@@ -64,7 +72,7 @@ public final class MainActivity extends Activity {
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        webView.setWebViewClient(new LocalWebViewClient(this, preferences));
+        webView.setWebViewClient(new LocalWebViewClient(this, preferences, this::recoverWebView));
         webView.addJavascriptInterface(new AppBridge(), "ActivityUsageAndroid");
         layout.addView(webView, new FrameLayout.LayoutParams(-1, -1));
         setContentView(layout);
@@ -101,19 +109,27 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        io.shutdownNow();
+        io.shutdown();
         if (connectionDialog != null) connectionDialog.dismiss();
         webView.destroy();
         super.onDestroy();
+    }
+
+    private void recoverWebView() {
+        if (isDestroyed()) return;
+        runOnUiThread(this::recreate);
     }
 
     @Override
     public void onBackPressed() { goBack(); }
 
     private void goBack() {
-        // Close the date/options overlay before navigating away from its page.
-        webView.evaluateJavascript("(() => { if (!document.querySelector('[role=dialog]')) return false; "
-            + "document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', code:'Escape', bubbles:true})); return true; })()", handled -> {
+        // Close the date/options overlay before navigating away from its page. Dispatch on
+        // the dialog itself; React Aria listens below the React root, not on document.
+        webView.evaluateJavascript("(() => { const dialog = document.querySelector('[role=dialog]'); "
+            + "if (!dialog) return false; dialog.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', code:'Escape', bubbles:true})); "
+            + "return true; })()", handled -> {
+            if (isDestroyed() || webView == null) return;
             if ("true".equals(handled)) return;
             if (webView.canGoBack()) webView.goBack();
             else finish();
@@ -122,7 +138,7 @@ public final class MainActivity extends Activity {
 
     private final class AppBridge {
         @JavascriptInterface
-        public boolean hasConnection() { return preferences.contains(LocalWebViewClient.KEY); }
+        public boolean hasConnection() { return TokenVault.has(MainActivity.this, preferences); }
 
         @JavascriptInterface
         public void openActivityWatch() {
@@ -140,19 +156,65 @@ public final class MainActivity extends Activity {
         public boolean hasSyncFolder() { return preferences.contains(LocalWebViewClient.SYNC_FOLDER); }
 
         @JavascriptInterface
+        public String getManualActivityEntries() {
+            return preferences.getString(MANUAL_ACTIVITY_KEY, "[]");
+        }
+
+        @JavascriptInterface
+        public void saveManualActivityEntries(String json) {
+            if (json == null || json.length() > MAX_MANUAL_ENTRIES_SIZE) return;
+            preferences.edit().putString(MANUAL_ACTIVITY_KEY, json).apply();
+            io.execute(() -> syncManualActivities(json));
+        }
+
+        @JavascriptInterface
+        public String getCategoryRules() {
+            return LocalWebViewClient.readCategoryRules(MainActivity.this, preferences);
+        }
+
+        @JavascriptInterface
         public void chooseSyncFolder() {
-            runOnUiThread(() -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION),
-                CHOOSE_SYNC_FOLDER));
+            runOnUiThread(() -> {
+                try {
+                    startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION),
+                        CHOOSE_SYNC_FOLDER);
+                } catch (android.content.ActivityNotFoundException exception) {
+                    Toast.makeText(MainActivity.this, "This device has no document provider.", Toast.LENGTH_LONG).show();
+                }
+            });
         }
 
         @JavascriptInterface
         public void openAccessibilitySettings() {
-            runOnUiThread(() -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+            runOnUiThread(() -> {
+                try {
+                    startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                } catch (android.content.ActivityNotFoundException exception) {
+                    Toast.makeText(MainActivity.this, "Accessibility settings are unavailable.", Toast.LENGTH_LONG).show();
+                }
+            });
         }
 
         @JavascriptInterface
         public void saveExport(String json) { runOnUiThread(() -> chooseExportFile(json)); }
+    }
+
+    private CharSequence readClipboard() {
+        try {
+            ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+            ClipData contents = clipboard.getPrimaryClip();
+            return contents == null ? null : contents.getItemAt(0).getText();
+        } catch (SecurityException exception) {
+            return null;
+        }
+    }
+
+    private void clearClipboard() {
+        try {
+            ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+            clipboard.clearPrimaryClip();
+        } catch (SecurityException ignored) { }
     }
 
     private void showConnectionDialog() {
@@ -177,9 +239,7 @@ public final class MainActivity extends Activity {
         dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(view -> {
-            ClipboardManager clipboard = getSystemService(ClipboardManager.class);
-            ClipData contents = clipboard.getPrimaryClip();
-            CharSequence text = contents == null ? null : contents.getItemAt(0).getText();
+            CharSequence text = readClipboard();
             if (text == null || text.length() == 0) input.setError("Copy the API key from ActivityWatch first.");
             else {
                 input.setText(text);
@@ -214,17 +274,49 @@ public final class MainActivity extends Activity {
                     input.setError(result);
                     return;
                 }
-                preferences.edit().putString(LocalWebViewClient.KEY, key).apply();
-                ClipboardManager clipboard = getSystemService(ClipboardManager.class);
-                ClipData contents = clipboard.getPrimaryClip();
-                CharSequence clipboardText = contents == null ? null : contents.getItemAt(0).getText();
-                if (!key.isEmpty() && clipboardText != null && key.contentEquals(clipboardText)) {
-                    clipboard.clearPrimaryClip();
+                TokenVault.write(MainActivity.this, preferences, key);
+                CharSequence clipboardText = readClipboard();
+                if (!key.isEmpty() && clipboardText != null && key.contentEquals(clipboardText.toString().trim())) {
+                    clearClipboard();
                 }
                 dialog.dismiss();
                 sendEvent("window.dispatchEvent(new Event('activityusage:android-connected'))");
             });
         });
+    }
+
+    private void syncManualActivities(String json) {
+        try {
+            JSONArray entries = new JSONArray(json);
+            JSONObject versions;
+            try {
+                versions = new JSONObject(preferences.getString(MANUAL_SYNCED_VERSIONS_KEY, "{}"));
+            } catch (JSONException exception) {
+                versions = new JSONObject();
+            }
+            boolean changed = false;
+            for (int index = 0; index < entries.length(); index++) {
+                JSONObject entry = entries.optJSONObject(index);
+                if (entry == null || !"phone".equals(entry.optString("device"))) continue;
+                String id = entry.optString("id");
+                if (id.isEmpty()) continue;
+                String version = entry.toString();
+                if (versions.optString(id).equals(version)) continue;
+                String activity = entry.optString("activity").trim();
+                String timestamp = entry.optString("timestamp");
+                if (activity.isEmpty() || timestamp.isEmpty()) continue;
+                long started;
+                try { started = Instant.parse(timestamp).toEpochMilli(); }
+                catch (RuntimeException exception) { continue; }
+                JSONArray category = entry.optJSONArray("category");
+                if (manualOutbox == null) manualOutbox = new ActivityWatchOutbox(this, ActivityWatchOutbox.Source.MANUAL);
+                manualOutbox.recordManual(started, Math.round(entry.optDouble("hours") * 3_600_000),
+                    activity, id, category == null ? "[]" : category.toString());
+                versions.put(id, version);
+                changed = true;
+            }
+            if (changed) preferences.edit().putString(MANUAL_SYNCED_VERSIONS_KEY, versions.toString()).apply();
+        } catch (JSONException | RuntimeException ignored) { }
     }
 
     private void chooseExportFile(String json) {

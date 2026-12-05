@@ -5,6 +5,8 @@ import type { UsageProvider } from "@activityusage/contracts/usage";
 import type { SqliteOperation, WritableSqliteDatabase } from "../platform/sqlite";
 import { stableId, usageSource } from "./usage-payload";
 
+const MAX_SNAPSHOTS_PER_SOURCE = 200;
+
 export function identifyFact<T extends UsageFact>(fact: T): T {
   const id = createHash("sha256").update(factContent(fact)).digest("hex");
   return validateUsageFact({ ...fact, id }) as T;
@@ -63,21 +65,41 @@ export class StatisticsStore {
     this.db.run(operation.sql, operation.parameters);
     const inserted = this.db.get("SELECT changes() AS changes, last_insert_rowid() AS rowid");
     if (saved) this.db.run("UPDATE usage_fact SET saved = 1 WHERE owner = ? AND id = ?", [owner, checked.fact.id]);
+    if (inserted?.changes && checked.fact.kind !== "usage_event") this.pruneSnapshots(checked.fact, owner);
     return inserted?.changes ? Number(inserted.rowid) : null;
+  }
+
+  private pruneSnapshots(fact: UsageFact, owner: string): void {
+    if (fact.kind === "usage_event") return;
+    this.db.run(`DELETE FROM usage_fact WHERE owner = $owner AND source_id = $sourceId AND kind = $kind AND id <> $id
+      AND rowid NOT IN (SELECT rowid FROM usage_fact WHERE owner = $owner AND source_id = $sourceId AND kind = $kind
+        ORDER BY occurred_at DESC, id DESC LIMIT $limit)`, {
+      owner,
+      sourceId: fact.sourceId,
+      kind: fact.kind,
+      id: fact.id,
+      limit: MAX_SNAPSHOTS_PER_SOURCE
+    });
   }
   /**
    * Scans add versions in observation order, so the newest version of an event has the highest rowid.
    * A restored version can be older than versions already stored; those move back behind it, in observation order.
    */
   private keepObservationOrder(owner: string, r: UsageEventFact, rowid: number): void {
-    const parameters = [owner, r.eventId, rowid, r.observedAt, r.id];
-    const observedLater = "(json_extract(payload, '$.observedAt'), id) > (?4, ?5)";
+    const parameters = {
+      owner,
+      eventId: r.eventId,
+      rowid,
+      observedAt: r.observedAt,
+      id: r.id
+    };
+    const observedLater = "(json_extract(payload, '$.observedAt'), id) > ($observedAt, $id)";
     // Earlier versions are already in order, so the newest of them decides whether any is later.
     if (!this.db.get(`SELECT 1 FROM usage_fact WHERE rowid = (SELECT rowid FROM usage_fact
-      WHERE owner = ?1 AND event_id = ?2 AND rowid < ?3 ORDER BY rowid DESC LIMIT 1) AND ${observedLater}`, parameters)) return;
-    const later = this.db.all(`SELECT rowid FROM usage_fact WHERE owner = ?1 AND event_id = ?2 AND rowid < ?3 AND ${observedLater}
+      WHERE owner = $owner AND event_id = $eventId AND rowid < $rowid ORDER BY rowid DESC LIMIT 1) AND ${observedLater}`, parameters)) return;
+    const later = this.db.all(`SELECT rowid FROM usage_fact WHERE owner = $owner AND event_id = $eventId AND rowid < $rowid AND ${observedLater}
       ORDER BY json_extract(payload, '$.observedAt'), id`, parameters);
-    for (const row of later) this.db.run("UPDATE usage_fact SET rowid = (SELECT max(rowid) + 1 FROM usage_fact) WHERE rowid = ?", [Number(row.rowid)]);
+    for (const row of later) this.db.run("UPDATE usage_fact SET rowid = (SELECT max(rowid) + 1 FROM usage_fact) WHERE rowid = $rowid", { rowid: Number(row.rowid) });
   }
   async putBatch(facts: UsageFact[], owner: string, completion?: { key: string; version: string }): Promise<void> {
     const operations = facts.map(fact => insertOperation(fingerprint(fact), owner, false));
@@ -164,9 +186,9 @@ export class StatisticsStore {
       const last = this.db.get("SELECT max(id) AS id FROM (SELECT id FROM usage_fact WHERE owner = ? AND saved = 0 AND id > ? ORDER BY id LIMIT ?)",
         [owner, after, STATISTICS_BATCH_SIZE])?.id;
       if (typeof last !== "string") return;
-      await this.db.commit([{ sql: `DELETE FROM usage_fact WHERE owner = ?1 AND saved = 0 AND id > ?2 AND id <= ?3
+      await this.db.commit([{ sql: `DELETE FROM usage_fact WHERE owner = $owner AND saved = 0 AND id > $after AND id <= $last
         AND ${repeatsVersion("usage_fact.content_id", "usage_fact.payload", "usage_fact.event_id", "usage_fact.rowid")}`,
-      parameters: [owner, after, last] }]);
+      parameters: { owner, after, last } }]);
       after = last;
     }
   }
@@ -195,17 +217,31 @@ export class StatisticsStore {
 const withoutRepricing = (payload: string) => `json_set(${payload}, '$.id', '', '$.observedAt', '', '$.pricingVersion', NULL)`;
 /** Whether a fact repeats the newest version of its event stored below `before` (a rowid), apart from repricing. */
 const repeatsVersion = (contentId: string, payload: string, event: string, before?: string) => `EXISTS (SELECT 1 FROM usage_fact p
-  WHERE p.rowid = (SELECT v.rowid FROM usage_fact v WHERE v.owner = ?1 AND v.event_id = ${event}${before ? ` AND v.rowid < ${before}` : ""}
+  WHERE p.rowid = (SELECT v.rowid FROM usage_fact v WHERE v.owner = $owner AND v.event_id = ${event}${before ? ` AND v.rowid < ${before}` : ""}
     ORDER BY v.rowid DESC LIMIT 1)
   AND (p.content_id = ${contentId} OR ${withoutRepricing("p.payload")} = ${withoutRepricing(payload)}))`;
 
 function insertOperation({ fact: r, contentId }: Fingerprinted, owner: string, saved: boolean): SqliteOperation {
   const event = r.kind === "usage_event" ? r : null;
-  return { sql: `INSERT INTO usage_fact (owner,id,source_id,kind,provider,occurred_at,event_id,model,project_id,session_id,payload,saved,content_id)
-    SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13
-    WHERE NOT ${repeatsVersion("?13", "?11", "?7")}
-    ON CONFLICT(owner,id) DO NOTHING`, parameters:
-    [owner, r.id, r.sourceId, r.kind, r.providerId, event?.occurredAt ?? r.observedAt,
-      event?.eventId ?? null, event?.modelKey ?? null, event?.projectId ?? null, event?.sessionId ?? null,
-      JSON.stringify(r), saved ? 1 : 0, contentId] };
+  return {
+    sql: `INSERT INTO usage_fact (owner,id,source_id,kind,provider,occurred_at,event_id,model,project_id,session_id,payload,saved,content_id)
+      SELECT $owner,$id,$sourceId,$kind,$providerId,$occurredAt,$eventId,$modelKey,$projectId,$sessionId,$payload,$saved,$contentId
+      WHERE NOT ${repeatsVersion("$contentId", "$payload", "$eventId")}
+      ON CONFLICT(owner,id) DO NOTHING`,
+    parameters: {
+      owner,
+      id: r.id,
+      sourceId: r.sourceId,
+      kind: r.kind,
+      providerId: r.providerId,
+      occurredAt: event?.occurredAt ?? r.observedAt,
+      eventId: event?.eventId ?? null,
+      modelKey: event?.modelKey ?? null,
+      projectId: event?.projectId ?? null,
+      sessionId: event?.sessionId ?? null,
+      payload: JSON.stringify(r),
+      saved: saved ? 1 : 0,
+      contentId
+    }
+  };
 }

@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg4" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#061226"/>
+      <stop offset=".55" stop-color="#0a1d3b"/>
+      <stop offset="1" stop-color="#0d2d4f"/>
+    </linearGradient>
+    <radialGradient id="halo4" cx="50%" cy="48%" r="62%">
+      <stop offset="0" stop-color="#3ab8ff" stop-opacity=".30"/>
+      <stop offset=".55" stop-color="#35e0a1" stop-opacity=".08"/>
+      <stop offset="1" stop-color="#35e0a1" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="core4" cx="42%" cy="36%" r="70%">
+      <stop offset="0" stop-color="#153865"/>
+      <stop offset="1" stop-color="#08162d"/>
+    </radialGradient>
+    <filter id="glow4" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="16" result="b"/>
+      <feMerge>
+        <feMergeNode in="b"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <rect width="1024" height="1024" rx="220" fill="url(#bg4)"/>
+  <rect width="1024" height="1024" rx="220" fill="url(#halo4)"/>
+  <rect x="18" y="18" width="988" height="988" rx="204" fill="none" stroke="#ffffff" stroke-opacity=".10" stroke-width="3"/>
+
+  <g stroke="#ffffff" stroke-opacity=".16" stroke-width="6" stroke-linecap="round">
+    <line x1="512" y1="150" x2="512" y2="178"/>
+    <line x1="512" y1="150" x2="512" y2="178" transform="rotate(30 512 512)"/>
+    <line x1="512" y1="150" x2="512" y2="178" transform="rotate(60 512 512)"/>
+    <line x1="512" y1="150" x2="512" y2="178" transform="rotate(90 512 512)"/>
+    <line x1="512" y1="150" x2="512" y2="178" transform="rotate(120 512 512)"/>
+    <line x1="512" y1="150" x2="512" y2="178" transform="rotate(150 512 512)"/>
+    <line x1="512" y1="150" x2="512" y2="178" transform="rotate(180 512 512)"/>
+    <line x1="512" y1="150" x2="512" y2="178" transform="rotate(210 512 512)"/>
+    <line x1="512" y1="150" x2="512" y2="178" transform="rotate(240 512 512)"/>
+    <line x1="512" y1="150" x2="512" y2="178" transform="rotate(270 512 512)"/>
+    <line x1="512" y1="150" x2="512" y2="178" transform="rotate(300 512 512)"/>
+    <line x1="512" y1="150" x2="512" y2="178" transform="rotate(330 512 512)"/>
+  </g>
+
+  <g transform="rotate(-90 512 512)" fill="none" stroke-width="78" stroke-linecap="round">
+    <circle cx="512" cy="512" r="246" stroke="#ffffff" stroke-opacity=".06"/>
+    <circle cx="512" cy="512" r="246" stroke="#44b7ff" stroke-dasharray="410 1123" stroke-dashoffset="0"/>
+    <circle cx="512" cy="512" r="246" stroke="#34e0a1" stroke-dasharray="330 1203" stroke-dashoffset="-482"/>
+    <circle cx="512" cy="512" r="246" stroke="#8b7dff" stroke-dasharray="290 1243" stroke-dashoffset="-884"/>
+    <circle cx="512" cy="512" r="246" stroke="#ffc06b" stroke-dasharray="200 1333" stroke-dashoffset="-1246"/>
+  </g>
+
+  <g filter="url(#glow4)">
+    <circle cx="512" cy="512" r="122" fill="url(#core4)" stroke="#ffffff" stroke-opacity=".12" stroke-width="4"/>
+    <path d="M 512 512 V 424" stroke="#54c5ff" stroke-width="26" stroke-linecap="round"/>
+    <path d="M 512 512 L 574 552" stroke="#48e5af" stroke-width="26" stroke-linecap="round"/>
+    <circle cx="512" cy="512" r="20" fill="#e9fbff"/>
+    <circle cx="512" cy="512" r="36" fill="none" stroke="#7fe9ff" stroke-opacity=".35" stroke-width="4"/>
+  </g>
+
+  <circle cx="512" cy="266" r="13" fill="#8fffd9"/>
+  <circle cx="512" cy="266" r="32" fill="none" stroke="#8fffd9" stroke-opacity=".28" stroke-width="4"/>
+</svg>

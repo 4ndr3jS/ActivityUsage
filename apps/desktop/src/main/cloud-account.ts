@@ -47,7 +47,9 @@ export class CloudAccount {
   ) {}
   async initialize(): Promise<void> {
     try {
-      if (existsSync(this.filename) && safeStorage.isEncryptionAvailable()) {
+      const secureBackend = safeStorage.isEncryptionAvailable()
+        && !(process.platform === "linux" && safeStorage.getSelectedStorageBackend() === "basic_text");
+      if (existsSync(this.filename) && secureBackend) {
         const value = JSON.parse(
           safeStorage.decryptString(readFileSync(this.filename)),
         ) as Session;
@@ -189,6 +191,10 @@ export class CloudAccount {
     try {
       if (existsSync(this.filename)) unlinkSync(this.filename);
     } catch {
+      // A locked file must not restore the token on the next launch.
+      try {
+        writeFileSync(this.filename, safeStorage.encryptString(JSON.stringify({ signedOut: true })), { mode: 0o600 });
+      } catch { /* The removal error below is still reported. */ }
       removalError = new Error("The saved sign-in could not be removed. Close other Activity Usage windows and try signing out again.");
     }
     // A locked session file must not leave automatic cloud saves connected.

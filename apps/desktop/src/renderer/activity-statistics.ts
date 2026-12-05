@@ -1,31 +1,17 @@
 import type { ActivityWatchCategory, ActivityWatchRecord, ActivityWatchSnapshot, ActivityWatchTab } from "../shared/desktop-api";
-import { classifyActivity, compileActivityCategories } from "./activity-categories";
+import { classifyActivity, compileActivityCategories, type CompiledActivityCategoryRule } from "./activity-categories";
 import { appLabel } from "./app-label";
 import { browserOf, createBrowserTabMatcher, splitActivitySpan } from "./browser-activity";
 import { indexPhonePdfs } from "./pdf-reading";
 import { PALETTE, type Rgb } from "./components/dither-kit/palette";
 
-const CATEGORY_COLORS = new Map<string, Rgb>([
-  ["Reading", PALETTE.blue.fill],
-  ["Video, Social & Communication", PALETTE.red.fill],
-  ["Shows", PALETTE.green.fill],
-  ["Games", PALETTE.orange.fill],
-  ["Uncategorized", [174, 179, 189]]
-]);
-const SUBCATEGORY_COLORS = new Map<string, Rgb>([
-  [JSON.stringify(["Games", "Sample Game"]), PALETTE.red.fill],
-  [JSON.stringify(["Games", "Sample Shooter"]), [249, 197, 76]],
-  [JSON.stringify(["Games", "Sample Battle"]), [52, 197, 155]],
-  [JSON.stringify(["Games", "SAMPLE SURVIVAL"]), [165, 108, 72]],
-  [JSON.stringify(["Games", "Sample Blocks"]), [121, 205, 58]],
-  [JSON.stringify(["Shows", "Sample Show"]), [120, 252, 241]]
-]);
+const UNCATEGORIZED_COLOR: Rgb = [174, 179, 189];
 const PREFERRED_COLORS: Rgb[] = [
   PALETTE.red.fill, PALETTE.green.fill, PALETTE.blue.fill, PALETTE.orange.fill,
   [146, 101, 240], [248, 229, 46], [0, 220, 219], [230, 102, 176], [176, 136, 102], [164, 233, 95]
 ];
-// Subcategories get their own hue instead of a tint of the parent. Drilling into Reading used to
-// paint every child blue because the candidates were limited to the parent's color family.
+// Subcategories get their own hue instead of a tint of the parent. Drilling into a parent used to
+// paint every child the same hue because the candidates were limited to the parent's color family.
 const CHILD_COLORS: Rgb[] = [
   ...PREFERRED_COLORS,
   ...[0, 40, 80, 120, 160, 200, 240, 280, 320].flatMap(hue =>
@@ -82,15 +68,21 @@ export function buildActivityStatistics(
   period: { start: Date; end: Date },
   hourly: boolean,
   showTitles: boolean,
-  context?: Pick<ActivityWatchSnapshot, "buckets" | "tabs" | "pdfs">
+  context?: Pick<ActivityWatchSnapshot, "buckets" | "tabs" | "pdfs">,
+  configuredRules: CompiledActivityCategoryRule[] = []
 ): ActivityStatistics {
   const { rules, unsupported } = compileActivityCategories(categories);
   const categoryPaths = new Map(categories.map(category => [
     JSON.stringify(category.path.map(part => part.toLowerCase())),
     category.path
   ]));
+  const configuredColors = new Map<string, Rgb>();
+  for (const category of categories) {
+    const color = parseHexColor(category.color);
+    if (color) configuredColors.set(JSON.stringify(category.path), color);
+  }
   // A manual activity named after a direct child category belongs in that child,
-  // e.g. "German" logged under Study should count as Study > German.
+  // e.g. "Writing" logged under Work should count as Work > Writing.
   function resolveManualCategory(path: string[], activity: string): string[] {
     const key = JSON.stringify([...path.map(part => part.toLowerCase()), activity.trim().toLowerCase()]);
     return categoryPaths.get(key) ?? path;
@@ -135,11 +127,11 @@ export function buildActivityStatistics(
     let classification = classified.get(matchKey);
     if (!classification) {
       classification = event.manualCategory?.length
-        ? { app: rawApp, path: resolveManualCategory(event.manualCategory, rawApp), volumeTitle: undefined }
-        : classifyActivity({ event, app: rawApp, title, browser, tab, filename }, rules);
+        ? { app: rawApp, path: resolveManualCategory(event.manualCategory, rawApp) }
+        : classifyActivity({ event, app: rawApp, title, browser, tab, filename }, rules, configuredRules);
       classified.set(matchKey, classification);
     }
-    const { app, path, volumeTitle } = classification;
+    const { app, path } = classification;
 
     const ancestors = path.map((_, index) => getCategory(path.slice(0, index + 1)));
     const leaf = ancestors.at(-1)!;
@@ -171,13 +163,10 @@ export function buildActivityStatistics(
     }
     addRank(group.apps, app, { label: app, seconds });
     if (showTitles) {
-      const windowTitle = title && path[0] === "Games" ? windowTitleLabel(title, app) : title;
+      const windowTitle = title ? windowTitleLabel(title, app) : null;
       const recorded = filename ?? windowTitle ?? tab?.title ?? tab?.pdfFilename;
-      const siteLabel = path[1] === "Example Book" && tab?.site === "example-reader.test"
-        ? "Example Reader · page title unavailable" : undefined;
-      const label = recorded && app === "Spotify" && /^spotify(?: premium| free|\s*[-–—]\s*web player)?$/i.test(recorded)
-        ? `${recorded} · no track title` : volumeTitle ?? recorded ?? siteLabel ?? "No window title recorded";
-      const unrecordedTitle = !volumeTitle && !recorded && !siteLabel;
+      const label = recorded ?? "No window title recorded";
+      const unrecordedTitle = !recorded;
       addRank(group.titles, JSON.stringify([app, label, unrecordedTitle]), {
         label, app, seconds, ...(unrecordedTitle ? { unrecordedTitle: true } : {})
       });
@@ -210,7 +199,7 @@ export function buildActivityStatistics(
 
   roots.sort(byTime);
   for (const category of categoriesById.values()) category.children.sort(byTime);
-  assignCategoryColors(roots, categoriesById);
+  assignCategoryColors(roots, categoriesById, configuredColors);
   return {
     total,
     categories: roots,
@@ -250,9 +239,7 @@ export function rankActivity(statistics: ActivityStatistics, selected: readonly 
   for (const group of groups) {
     for (const [key, value] of group.titles) {
       if (app && value.app !== app) continue;
-      const volume = group.path[0] === "Reading" && group.path[1] === "Example Book" &&
-        /^Example Book: Year \d+ Volume \d+(?:\.\d+)?$/.test(value.label);
-      const rankKey = !app && volume ? value.label : key;
+      const rankKey = key;
       const existing = titles.get(rankKey);
       if (existing && existing.app !== value.app) delete existing.app;
       addRank(titles, rankKey, value);
@@ -285,36 +272,50 @@ export function applicationRankColors(categoryColor: Rgb, count: number): Rgb[] 
   return colors;
 }
 
-function assignCategoryColors(roots: CategoryTotal[], categories: ReadonlyMap<string, CategoryTotal>): void {
-  const used = [...SUBCATEGORY_COLORS].flatMap(([id, color]) => categories.has(id) ? [color] : []);
+function assignCategoryColors(
+  roots: CategoryTotal[],
+  categories: ReadonlyMap<string, CategoryTotal>,
+  configuredColors: ReadonlyMap<string, Rgb>
+): void {
+  const used = [...configuredColors.entries()]
+    .filter(([id]) => categories.has(id))
+    .map(([, color]) => color);
+  const usedKeys = new Set(used.map(color => color.join(",")));
+
   for (const root of roots) {
-    const color = CATEGORY_COLORS.get(root.path[0]);
-    if (!color) continue;
-    root.color = color;
-    used.push(color);
+    const color = configuredColors.get(root.id);
+    if (color) root.color = color;
   }
 
-  const preferred = PREFERRED_COLORS.filter(color => !used.includes(color)).values();
-  const otherRoots = roots.filter(root => !CATEGORY_COLORS.has(root.path[0]))
+  const uncategorized = roots.find(root => root.path[0] === "Uncategorized" && !configuredColors.has(root.id));
+  if (uncategorized) {
+    uncategorized.color = UNCATEGORIZED_COLOR;
+    used.push(UNCATEGORIZED_COLOR);
+    usedKeys.add(UNCATEGORIZED_COLOR.join(","));
+  }
+
+  const preferred = PREFERRED_COLORS.filter(color => !usedKeys.has(color.join(","))).values();
+  const otherRoots = roots.filter(root => !configuredColors.has(root.id) && root !== uncategorized)
     .sort((left, right) => byTime(left, right) || left.id.localeCompare(right.id));
   for (const category of otherRoots) {
     category.color = preferred.next().value ?? distinctColor(used, ADDITIONAL_COLORS);
     used.push(category.color);
+    usedKeys.add(category.color.join(","));
   }
 
-  const taken = new Set(used.map(color => color.join(",")));
+  const taken = new Set(usedKeys);
 
   function colorChildren(parent: CategoryTotal): void {
     if (!parent.children.length) return;
     const nearby = [parent.color, ...parent.children.flatMap(child => {
-      const color = SUBCATEGORY_COLORS.get(child.id);
+      const color = configuredColors.get(child.id);
       return color ? [color] : [];
     })];
     for (const child of parent.children) {
       // Distinctness only needs to hold among the children shown together; keeping the global
       // `taken` set here made later siblings fall back to near-identical hues once the palette
       // was exhausted by unrelated categories.
-      const color = SUBCATEGORY_COLORS.get(child.id) ?? distinctColor(nearby, CHILD_COLORS);
+      const color = configuredColors.get(child.id) ?? distinctColor(nearby, CHILD_COLORS);
       child.color = color;
       taken.add(child.color.join(","));
       nearby.push(child.color);
@@ -322,6 +323,20 @@ function assignCategoryColors(roots: CategoryTotal[], categories: ReadonlyMap<st
     for (const child of parent.children) colorChildren(child);
   }
   for (const root of roots) colorChildren(root);
+}
+
+function parseHexColor(value: string | null): Rgb | null {
+  if (!value) return null;
+  const match = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(value.trim());
+  if (!match) return null;
+  const hex = match[1].length === 3
+    ? match[1].split("").map(part => part + part).join("")
+    : match[1];
+  return [
+    Number.parseInt(hex.slice(0, 2), 16),
+    Number.parseInt(hex.slice(2, 4), 16),
+    Number.parseInt(hex.slice(4, 6), 16)
+  ];
 }
 
 function colorFamily([red, green, blue]: Rgb): Rgb[] {
@@ -481,8 +496,8 @@ function* activitySegments(
     const { app, browser } = application;
     const title = event.title && windowTitleLabel(event.title, app);
     const info = { ...segment, app, title, browser, tab: undefined, filename: undefined };
-    const phoneReader = event.device === "phone" && (app === "My Files" || app === "Samsung Notes");
-    const pdfs = phoneReader ? matchPdfs(start, end) : [];
+    // Phone PDFs are matched by time; any reader app can be the foreground app.
+    const pdfs = event.device === "phone" ? matchPdfs(start, end) : [];
     if (pdfs.length) {
       for (const part of splitActivitySpan(start, end, pdfs)) {
         yield { ...info, start: part.start, end: part.end, filename: part.match?.filename };

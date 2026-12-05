@@ -19,12 +19,18 @@ public final class PdfReadingService extends ReadingTrackingService {
         boolean pdfReader = false;
         String title = null;
         for (AccessibilityNodeInfo node : root.findAccessibilityNodeInfosByViewId(TOOLBAR_TITLE)) {
-            if (!node.isVisibleToUser() || node.getText() == null) continue;
-            String text = node.getText().toString().trim();
-            if ("PDF reader".equalsIgnoreCase(text)) pdfReader = true;
-            else if (!text.isEmpty() && title == null) title = text;
-            else if (!text.isEmpty() && !text.equals(title)) return null;
+            try {
+                if (!node.isVisibleToUser() || node.getText() == null) continue;
+                String text = node.getText().toString().trim();
+                if ("PDF reader".equalsIgnoreCase(text)) pdfReader = true;
+                else if (!text.isEmpty() && title == null) title = text;
+                else if (!text.isEmpty() && !text.equals(title)) return null;
+            } finally {
+                node.recycle();
+            }
         }
+        // The toolbar label is localized; a filename ending in .pdf is also a reliable signal.
+        if (title != null && title.toLowerCase().endsWith(".pdf")) pdfReader = true;
         if (!pdfReader || title == null || title.matches(".*[\\\\/\\p{Cntrl}].*")) return null;
         String file = title.regionMatches(true, title.length() - 4, ".pdf", 0, 4) ? title : title + ".pdf";
         return file.length() > 4 && file.length() <= 255 ? file : null;

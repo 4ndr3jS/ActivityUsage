@@ -26,6 +26,16 @@ auth.json
 *.db
 *.jsonl
 
+# User-local activity data, personal taxonomy, and ActivityWatch exports.
+.local/
+**/activity-category-rules.json
+**/activity-category-rules.local.json
+**/manual-activity-entries.json
+activitywatch-export*.json
+aw-export*/
+activity-mirror*/
+*.history.json.gz
+
 # Build artifacts and installers
 *.zip
 *.dmg
@@ -54,6 +64,7 @@ Desktop.ini
 .agents/
 .codex/
 .claude/settings.local.json
+AGENTS.local.md
 
 __pycache__/
 *.py[cod]

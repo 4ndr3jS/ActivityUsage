@@ -13,10 +13,12 @@ import {
   type IpcMainInvokeEvent
 } from "electron";
 import squirrelStartup from "electron-squirrel-startup";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { readActivityWatchCategories, readActivityWatchData } from "../shared/activitywatch";
+import { parseActivityCategoryRules } from "../shared/activity-category-rules";
+import defaultCategoryRules from "../../config/activity-category-rules.example.json";
 import { configureAutoUpdates, type DesktopUpdater } from "./updates";
 import { DOWNLOAD_PAGE_URL } from "./update-feed";
 import { windowSizeForWorkArea } from "./window-sizing";
@@ -149,7 +151,8 @@ function parseManualActivityEntries(value: unknown): ManualActivityEntry[] {
       !Array.isArray(candidate.category) || candidate.category.length === 0 || candidate.category.length > 8 ||
       !candidate.category.every(part => typeof part === "string" && part.trim().length > 0 && part.length <= 60) ||
       typeof candidate.hours !== "number" || !Number.isFinite(candidate.hours) || candidate.hours <= 0 || candidate.hours > 24 ||
-      typeof candidate.timestamp !== "string" || !Number.isFinite(Date.parse(candidate.timestamp))) {
+      typeof candidate.timestamp !== "string" || !Number.isFinite(Date.parse(candidate.timestamp)) ||
+      (candidate.device !== undefined && candidate.device !== "computer" && candidate.device !== "phone")) {
       throw new Error("Invalid manual activity entry.");
     }
     return {
@@ -157,7 +160,8 @@ function parseManualActivityEntries(value: unknown): ManualActivityEntry[] {
       activity: candidate.activity.trim(),
       category: [...candidate.category] as string[],
       hours: candidate.hours,
-      timestamp: candidate.timestamp
+      timestamp: candidate.timestamp,
+      ...(candidate.device ? { device: candidate.device } : {})
     };
   });
 }
@@ -171,22 +175,34 @@ function registerIPC(): void {
     assertTrustedSender(event);
     return readActivityWatchCategories();
   });
+  ipcMain.handle(IPC.activityCategoryRules, event => {
+    assertTrustedSender(event);
+    const filePath = path.join(app.getPath("userData"), "activity-category-rules.json");
+    try {
+      if (!existsSync(filePath)) {
+        mkdirSync(path.dirname(filePath), { recursive: true });
+        writeFileSync(filePath, JSON.stringify(defaultCategoryRules, null, 2), { encoding: "utf8", mode: 0o600 });
+      }
+      return parseActivityCategoryRules(JSON.parse(readFileSync(filePath, "utf8")));
+    } catch {
+      return parseActivityCategoryRules(defaultCategoryRules);
+    }
+  });
+  ipcMain.handle(IPC.manualActivityEntriesLoad, event => {
+    assertTrustedSender(event);
+    const filePath = path.join(app.getPath("userData"), "manual-activity-entries.json");
+    if (!existsSync(filePath)) return [];
+    return parseManualActivityEntries(JSON.parse(readFileSync(filePath, "utf8")));
+  });
   ipcMain.handle(IPC.manualActivityEntriesSave, (event, value: unknown) => {
     assertTrustedSender(event);
     const entries = parseManualActivityEntries(value);
     const filePath = path.join(app.getPath("userData"), "manual-activity-entries.json");
-    let existing: ManualActivityEntry[] = [];
-    if (existsSync(filePath)) {
-      existing = parseManualActivityEntries(JSON.parse(readFileSync(filePath, "utf8")));
-    }
-    const merged = new Map(existing.map(entry => [entry.id, entry]));
-    for (const entry of entries) merged.set(entry.id, entry);
-    const persisted = [...merged.values()];
     const tempPath = `${filePath}.${process.pid}.tmp`;
     mkdirSync(path.dirname(filePath), { recursive: true });
-    writeFileSync(tempPath, JSON.stringify(persisted), { encoding: "utf8", mode: 0o600 });
+    writeFileSync(tempPath, JSON.stringify(entries), { encoding: "utf8", mode: 0o600 });
     renameSync(tempPath, filePath);
-    return persisted;
+    return entries;
   });
   ipcMain.handle(IPC.saveActivityWatchExport, async (event, json: unknown) => {
     assertTrustedSender(event);
@@ -205,7 +221,8 @@ function registerIPC(): void {
     };
     const result = owner ? await dialog.showSaveDialog(owner, options) : await dialog.showSaveDialog(options);
     if (result.canceled || !result.filePath) return false;
-    writeFileSync(result.filePath, json, "utf8");
+    writeFileSync(result.filePath, json, { encoding: "utf8", mode: 0o600 });
+    try { chmodSync(result.filePath, 0o600); } catch { /* Windows and some filesystems ignore POSIX modes. */ }
     return true;
   });
   ipcMain.handle(IPC.getUpdateState, event => {
@@ -230,7 +247,12 @@ async function registerApplicationProtocol(): Promise<void> {
     const parsed = new URL(request.url);
     if (parsed.hostname !== "activityusage") return new Response("Not found", { status: 404 });
     if (MAIN_WINDOW_VITE_DEV_SERVER_URL) return new Response("Not found", { status: 404 });
-    const relativePath = decodeURIComponent(parsed.pathname).replace(/^\/+/, "") || "index.html";
+    let relativePath: string;
+    try {
+      relativePath = decodeURIComponent(parsed.pathname).replace(/^\/+/, "") || "index.html";
+    } catch {
+      return new Response("Not found", { status: 404 });
+    }
     const requestedPath = path.resolve(rendererRoot, relativePath);
     if (requestedPath !== rendererRoot && !requestedPath.startsWith(`${rendererRoot}${path.sep}`)) return new Response("Not found", { status: 404 });
     return net.fetch(pathToFileURL(requestedPath).toString());
@@ -241,9 +263,10 @@ if (squirrelStartup || !app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on("second-instance", () => {
-    if (mainWindow?.isMinimized()) mainWindow.restore();
-    mainWindow?.show();
-    mainWindow?.focus();
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
   });
   void app.whenReady().then(async () => {
     if (process.platform === "darwin") app.dock?.setIcon(runtimeLogo());
@@ -251,7 +274,9 @@ if (squirrelStartup || !app.requestSingleInstanceLock()) {
     session.defaultSession.setPermissionCheckHandler(() => false);
     await registerApplicationProtocol();
     updater = configureAutoUpdates({
-      onStateChange: state => mainWindow?.webContents.send(IPC.updateStateChanged, state),
+      onStateChange: state => {
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.updateStateChanged, state);
+      },
       onUpdateReady: install => { installPendingUpdate = install; }
     });
     registerIPC();

@@ -45,13 +45,14 @@ export function toUsageDay(row: HistoryDayRecord, replica: string, timeZone: str
         ? null
         : row.payload.hourly
             .map((hour) => ({ localHour: hour.hour, utcStart: hour.utcStart ?? null, totals: storedTotals(hour) }))
-            .sort((a, b) => a.localHour - b.localHour),
+            .sort((a, b) => a.localHour - b.localHour
+              || ((a.utcStart ?? "") < (b.utcStart ?? "") ? -1 : (a.utcStart ?? "") > (b.utcStart ?? "") ? 1 : 0)),
     models:
       row.payload.status === "unavailable"
         ? null
         : [...groups]
             .map(([modelKey, values]) => ({ modelKey, totals: storedTotals(sumUsageTotals(values)) }))
-            .sort((a, b) => a.modelKey.localeCompare(b.modelKey))
+            .sort((a, b) => a.modelKey < b.modelKey ? -1 : a.modelKey > b.modelKey ? 1 : 0)
   };
 }
 /** Preview recovered labels without writing local history or saving to the cloud. */
@@ -82,7 +83,7 @@ export function previewModelRecovery(record: UsageDay, details: HistoryDayPayloa
 }
 
 export function toCapacity(row: HistoryDayRecord, replica: string): CapacitySnapshot | null {
-  if (!row.payload.windows.length && !row.payload.identity?.plan && !row.payload.quotaMetrics?.length) return null;
+  if (!row.payload.windows.length && !row.payload.identity?.plan && !row.payload.quotaMetrics?.length && !row.payload.credits) return null;
   const sourceId = usageSource(replica, row.providerId, row.accountKey);
   const plan = row.payload.identity?.plan?.toLowerCase().trim()
     .replace(/^cursor\s+/, "").replace(/\+$/, " plus").replace(/\s+/g, "_");
@@ -94,6 +95,7 @@ export function toCapacity(row: HistoryDayRecord, replica: string): CapacitySnap
     providerId: row.providerId as UsageProvider,
     kind: "capacity_snapshot",
     ...(row.payload.quotaMetrics ? { quotaMetrics: row.payload.quotaMetrics } : {}),
+    credits: row.payload.credits ?? null,
     observedAt: row.payload.capturedAt,
     status: "available",
     planKey: plan ? (plans.includes(plan) ? (plan as CapacitySnapshot["planKey"]) : "other") : null,
@@ -102,28 +104,31 @@ export function toCapacity(row: HistoryDayRecord, replica: string): CapacitySnap
       const kind = kinds.includes(window.kind)
         ? (window.kind as CapacitySnapshot["windows"][number]["kind"])
         : "other";
-      const duration = /^(\d+)\s*(h|hour|hours|m|min|minutes|d|day|days)$/i.exec(window.label.trim());
+      const duration = /^(\d+)\s*(?:-\s*)?(h|hour|hours|m|min|minutes|d|day|days)$/i.exec(window.label.trim());
       return {
         kind,
         labelKey: duration ? "duration" : kind === "auto" ? "auto_composer" : kind,
         durationMinutes: duration
           ? Number(duration[1]) * (/^h/i.test(duration[2]) ? 60 : /^d/i.test(duration[2]) ? 1440 : 1)
           : null,
-        usedPercent: window.usedPercent,
+        usedPercent: Math.max(0, Math.min(100, Number.isFinite(window.usedPercent) ? window.usedPercent : 0)),
         resetAt: window.resetAt ?? null
       };
     })
   };
 }
 export function capacityWindows(record: CapacitySnapshot): DashboardWindow[] {
-  if (record.quotaMetrics) return record.quotaMetrics.flatMap(m => {
+  if (record.quotaMetrics?.length) return record.quotaMetrics.flatMap(m => {
     if (m.used === null || m.limit === null || m.limit === 0 && m.used !== 0) return [];
     const used = m.limit > 0 ? Math.min(100, m.used / m.limit * 100) : 100;
     return [{ kind: m.id, label: m.label, usedPercent: used, remainingPercent: 100 - used, resetAt: m.resetAt }];
   });
-  return record.windows.map(w => ({ kind: w.kind,
-    label: w.labelKey === "duration" ? `${w.durationMinutes! / 60} hours` : w.labelKey.replaceAll("_", " "),
-    usedPercent: w.usedPercent, remainingPercent: Math.max(0, 100 - w.usedPercent), resetAt: w.resetAt }));
+  return record.windows.map(w => {
+    const usedPercent = Math.max(0, Math.min(100, Number.isFinite(w.usedPercent) ? w.usedPercent : 0));
+    return { kind: w.kind,
+      label: w.labelKey === "duration" ? `${w.durationMinutes! / 60} hours` : w.labelKey.replaceAll("_", " "),
+      usedPercent, remainingPercent: Math.max(0, 100 - usedPercent), resetAt: w.resetAt };
+  });
 }
 export function fromUsageDay(
   record: UsageDay,

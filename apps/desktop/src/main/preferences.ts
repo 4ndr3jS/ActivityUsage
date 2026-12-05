@@ -1,6 +1,6 @@
 import { app } from "electron";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { sanitizeLimitOrder, sanitizeTrayLimits } from "../shared/capacity-model";
 import {
@@ -111,7 +111,13 @@ export class PreferenceStore {
   }
 
   private persist(): void {
-    writeFileSync(this.filePath, `${JSON.stringify(this.values, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+    const temporary = `${this.filePath}.${process.pid}.${randomUUID()}.tmp`;
+    try {
+      writeFileSync(temporary, `${JSON.stringify(this.values, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+      renameSync(temporary, this.filePath);
+    } finally {
+      try { unlinkSync(temporary); } catch { /* rename already removed it */ }
+    }
   }
 
   private readStored(): { values: StoredPreferences; persist: boolean } {
@@ -150,6 +156,7 @@ export class PreferenceStore {
         persist: rolled.changed
       };
     } catch {
+      try { renameSync(this.filePath, `${this.filePath}.corrupt-${Date.now()}`); } catch { /* keep the original if it cannot be moved */ }
       return { values: defaults, persist: false };
     }
   }
@@ -159,8 +166,10 @@ export class PreferenceStore {
     if (!app.isPackaged || process.env.ACTIVITY_USAGE_SMOKE_TEST === "1") return;
     if (process.platform === "win32") {
       const executableName = path.basename(process.execPath);
-      const squirrelStub = path.resolve(path.dirname(process.execPath), "..", executableName);
-      app.setLoginItemSettings({ openAtLogin, path: squirrelStub });
+      const directory = path.dirname(process.execPath);
+      const squirrelStub = path.resolve(directory, "..", executableName);
+      const squirrelLayout = path.basename(directory).startsWith("app-") && existsSync(squirrelStub);
+      app.setLoginItemSettings({ openAtLogin, path: squirrelLayout ? squirrelStub : process.execPath });
       return;
     }
     app.setLoginItemSettings({ openAtLogin });

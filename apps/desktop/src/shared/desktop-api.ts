@@ -21,6 +21,8 @@ export interface ActivityWatchRecord {
   app: string | null;
   title: string | null;
   manualCategory?: string[];
+  manualId?: string;
+  manualUpdatedAt?: number;
 }
 
 export interface ActivityWatchBucket {
@@ -72,12 +74,23 @@ export interface ActivityWatchCategory {
   } | null;
 }
 
+/** User-editable category rule from the local activity-category-rules.json file. */
+export interface ActivityCategoryRule {
+  name?: string;
+  category: string[];
+  fields: string[];
+  pattern: string;
+  ignoreCase?: boolean;
+}
+
 export interface ManualActivityEntry {
   id: string;
   activity: string;
   category: string[];
   hours: number;
+  /** Start of the interval. Older entries use this field the same way. */
   timestamp: string;
+  device?: ActivityDevice;
 }
 
 export interface DesktopUpdateState {
@@ -198,6 +211,8 @@ export interface ActivityUsageDesktopAPI {
   refreshAll(): Promise<DashboardState>;
   getActivityWatchData(range: ActivityWatchRange): Promise<ActivityWatchSnapshot>;
   getActivityWatchCategories(): Promise<ActivityWatchCategory[]>;
+  getActivityCategoryRules(): Promise<ActivityCategoryRule[]>;
+  getManualActivityEntries(): Promise<ManualActivityEntry[]>;
   getSyncedManualActivityEntries(): Promise<ManualActivityEntry[]>;
   saveManualActivityEntries(entries: ManualActivityEntry[]): Promise<void>;
   saveActivityWatchExport(json: string): Promise<boolean>;
@@ -232,6 +247,8 @@ export const IPC = {
   refreshAll: "dashboard:refresh-all",
   activityWatchData: "activitywatch:data",
   activityWatchCategories: "activitywatch:categories",
+  activityCategoryRules: "activity:category-rules",
+  manualActivityEntriesLoad: "activity:manual-entries-load",
   manualActivityEntriesSave: "activity:manual-entries-save",
   saveActivityWatchExport: "activitywatch:export",
   setProviderEnabled: "dashboard:set-provider-enabled",

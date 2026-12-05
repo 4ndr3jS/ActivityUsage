@@ -27,7 +27,13 @@ For phone app activity, install ActivityWatch on Android, grant its Usage Access
 
 Totals are calculated from the intervals ActivityWatch records. Combined time counts overlapping computer and phone intervals once. These records do not measure attention or productivity.
 
+## Categories
+
+Categories and subcategories come from your ActivityWatch category settings. Activity Usage does not ship a personal taxonomy. If you need rules that are not in ActivityWatch, create an optional local `activity-category-rules.json`; the repository includes an empty example at `apps/desktop/config/activity-category-rules.example.json`. Desktop rules live in `%APPDATA%\Activity Usage\activity-category-rules.json`, and Android reads the same-named file from the selected sync folder. Do not commit your personal rules, manual activities, or ActivityWatch exports. See `apps/desktop/config/README.md` for the format.
+
 ## Privacy
+
+Activity records are read locally. If you enable the optional desktop sync below, the history file is sent to your paired phone through your chosen sync tool. Window titles are hidden by default and can be shown under **Statistics → Top window titles**. Exported summaries omit app labels unless you enable them and do not include visited pages.
 
 Activity records are read locally. If you enable the optional desktop sync below, the history file is sent to your paired phone through your chosen sync tool. Window titles are hidden by default and can be shown under **Statistics → Top window titles**. Exported summaries omit app labels unless you enable them and do not include visited pages.
 
@@ -59,11 +65,11 @@ Open ActivityWatch on the phone and copy its key from **API Authentication**. In
 
 #### PDF reading
 
-In Android Activity Usage, open **Settings → PDF reading → Open accessibility settings**, then enable **Activity Usage PDF reading** under Installed apps. Open PDFs normally from Samsung My Files and use Samsung Notes' PDF reader. The service records the filename and how long that reader stays in the foreground while the screen is unlocked. It sends the intervals to ActivityWatch on the phone, and your existing ActivityWatch sync carries them to the computer.
+In Android Activity Usage, open **Settings → PDF reading → Open accessibility settings**, then enable **Activity Usage PDF reading** under Installed apps. Open PDFs in a supported reader. The service records the filename and how long the reader stays in the foreground while the screen is unlocked. It sends the intervals to ActivityWatch on the phone, and your existing ActivityWatch sync carries them to the computer.
 
-On the computer, open **Statistics** and select **Reading** to see activity for books, manga sites, and My Files. Select **Show titles** in **Top window titles** to see recorded book and PDF names. Use the date and device filters to compare computer and phone activity. Desktop browser viewing uses the ActivityWatch browser extension alongside the window watcher. For local PDFs, give the extension permission to read file URLs in your browser's extension settings. Supported standalone PDF readers use the filename in the window title.
+On the computer, open **Statistics** and select the category you assigned to PDFs. Select **Show titles** in **Top window titles** to see recorded document names. Use the date and device filters to compare computer and phone activity. Desktop browser viewing uses the ActivityWatch browser extension alongside the window watcher. For local PDFs, give the extension permission to read file URLs in your browser's extension settings. Supported standalone PDF readers use the filename in the window title.
 
-To record Example Book chapter titles from Example Reader in Chrome on Android, open **Settings → Chrome reading → Open accessibility settings** in Activity Usage and enable **Activity Usage Chrome reading**. The phone saves the chapter titles to ActivityWatch and syncs them to the computer with the existing ActivityWatch sync. Older visits that have only the Example Reader domain appear as **Example Reader · page title unavailable**.
+To record Chrome page titles and URLs on Android, open **Settings → Chrome reading → Open accessibility settings** and enable **Activity Usage Chrome reading**. The phone saves those page records to ActivityWatch and syncs them to the computer. Categories are applied by ActivityWatch rules or your local `activity-category-rules.json`; the app has no built-in site list.
 
 For combined history on Android, first arrange for ActivityWatch phone records to be imported on the PC. Run `bun tooling/export-activity-mirror.ts <private-sync-folder>` on the PC after imports, for example every few minutes using the same local import job. Share this separate folder with just the phone in Syncthing, using Send Only on the PC, Receive Only on Android, and no file versioning. The folder contains a compressed copy of your recorded activity, including window titles, browser details and category rules. Keep it outside the repository. In Android Activity Usage, open **Settings → Desktop sync** and choose the received folder. The app reads the most recent copy while offline and shows when the PC last exported it.
 

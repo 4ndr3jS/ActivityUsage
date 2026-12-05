@@ -92,6 +92,7 @@ export class UsageSync {
     this.preparedAccount = null;
     this.lastCompleted = null;
     this.store.selectAccount(account);
+    this.store.claimAnonymousImportMarkers(account);
     this.cloud = cloud;
     this.error = null;
     this.schedule();
@@ -183,7 +184,10 @@ export class UsageSync {
           const page = await cloud.read(after);
           if (this.closed || this.stopping) return;
           for (const record of page.records) this.store.merge(record);
-          if (page.next !== null && ((after !== null && page.next <= after) || page.records.length === 0)) {
+          const numeric = after !== null && /^\d+$/.test(after) && page.next !== null && /^\d+$/.test(page.next);
+          if (page.next !== null && ((after !== null && (numeric
+            ? BigInt(page.next) <= BigInt(after)
+            : page.next <= after)) || page.records.length === 0)) {
             throw new Error("Invalid cloud page.");
           }
           this.progress!.completed += page.records.length;

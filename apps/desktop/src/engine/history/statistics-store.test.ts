@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { buildAnalytics, type UsageRecord } from "../analytics/local-usage";
+import type { HistoryDayPayload } from "@activityusage/contracts";
 import { openWritableSqlite } from "../platform/sqlite";
 import { UsageStore } from "./usage-store";
 import { UsageSync, type UsageCloud } from "./usage-sync";
@@ -153,6 +154,27 @@ describe("durable usage observations", () => {
     expect(repeated.record).toMatchObject({ models: record.models });
     expect(repeated.localVersion).toBe(repeated.savedVersion);
   });
+  it("does not archive details when only capturedAt changes", () => {
+    const local = store();
+    const { payload, record } = day();
+    local.put(record, JSON.stringify(payload), "a");
+    local.put(record, JSON.stringify({ ...payload, capturedAt: "2026-09-23T13:00:00Z" }), "a");
+    expect(local.db.all("SELECT 1 FROM usage_record_history WHERE owner = 'a'")).toHaveLength(0);
+  });
+
+  it("does not overwrite unsynced owner data when claiming anonymous rows", () => {
+    const local = store();
+    const { payload, record } = day();
+    const ownerDetails = JSON.stringify(payload);
+    const anonymousPayload: HistoryDayPayload = { ...payload, status: "partial" };
+    const anonymous = { ...record, status: "partial" as const };
+    local.put(record, ownerDetails, "a");
+    local.put(anonymous, JSON.stringify(anonymousPayload), "");
+    local.claimLocal();
+    expect(JSON.parse(local.get(record.recordId)?.details ?? "{}").totals.totalTokens).toBe(payload.totals.totalTokens);
+    expect(local.db.all("SELECT 1 FROM usage_record_history WHERE owner = 'a'").length).toBeGreaterThan(0);
+  });
+
   it("archives replaced detail and keeps compatible detail across model-only cloud updates", () => {
     const local = store(); const { payload, record } = day();
     const row = local.put(record, JSON.stringify(payload)); local.acknowledge(row, { record, revision: 1 });

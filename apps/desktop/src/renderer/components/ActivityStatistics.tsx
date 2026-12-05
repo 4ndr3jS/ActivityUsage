@@ -1,4 +1,4 @@
-import { Button, Popover } from "@heroui/react";
+import { Button, Popover, Skeleton } from "@heroui/react";
 import { useMemo, useRef, useState } from "react";
 import { applicationRankColors, directCategoryColor, directCategoryTime, rankActivity, type ActivityStatistics as Statistics, type CategoryTotal } from "../activity-statistics";
 import { CheckIcon, ChevronDownIcon, ChevronRightIcon } from "../icons";
@@ -29,12 +29,40 @@ interface StatisticsControls {
   onToggleSubcategoryColors(): void;
   onSelectPeriod(index: number): void;
   onReturnToRange?(): void;
-  onAddManualActivity(input: { activity: string; category: string[]; hours: number }): boolean;
+  onAddManualActivity(input: { activity: string; category: string[]; hours: number }): { ok: boolean; error?: string };
 }
 
 export function ActivityStatistics({ stats, ...props }: StatisticsControls & { stats: Statistics | null }): React.JSX.Element {
-  if (!stats) return <div className="activity-loading" role="status"><span className="activity-spinner" />Preparing activity statistics…</div>;
+  if (!stats) return <StatisticsSkeleton />;
   return <StatisticsContent stats={stats} {...props} />;
+}
+
+function StatisticsSkeleton(): React.JSX.Element {
+  return <div className="activity-statistics activity-statistics--loading" aria-busy="true" aria-label="Loading activity statistics">
+    <p className="activity-statistics__loading-status" role="status"><span className="activity-spinner" />Preparing activity statistics…</p>
+    <div className="activity-statistics__charts">
+      {["Category timeline", "Category share"].map((title, index) => (
+        <section className="activity-glass-card activity-stat-card activity-stat-loading-card" key={title}>
+          <header className="activity-stat-card__heading"><div><h3>{title}</h3></div></header>
+          <Skeleton className={index === 0 ? "activity-stat-loading__timeline" : "activity-stat-loading__mix"} />
+        </section>
+      ))}
+    </div>
+    <div className="activity-statistics__detail-heading"><h2>Activity details</h2></div>
+    <div className="activity-statistics__details">
+      {["Category tree", "Top applications", "Top window titles"].map(title => (
+        <section className="activity-glass-card activity-stat-card activity-stat-loading-card" key={title}>
+          <header className="activity-stat-card__heading"><div><h3>{title}</h3></div></header>
+          <div className="activity-stat-loading__rows">
+            <Skeleton className="activity-stat-loading__row" />
+            <Skeleton className="activity-stat-loading__row" />
+            <Skeleton className="activity-stat-loading__row" />
+            <Skeleton className="activity-stat-loading__row" />
+          </div>
+        </section>
+      ))}
+    </div>
+  </div>;
 }
 
 function StatisticsContent({ stats, hourly, allDevices, rulesFailed, showTitles, distinctSubcategoryColors,
@@ -47,9 +75,8 @@ function StatisticsContent({ stats, hourly, allDevices, rulesFailed, showTitles,
   const options = useMemo(() => flattenCategories(categories), [categories]);
   const selectedCategory = useMemo(() => {
     if (!categoryChoice) return undefined;
-    return options.find(category => category.id === categoryChoice.id)
-      ?? (onReturnToRange ? { ...categoryChoice, seconds: 0, children: [] } : undefined);
-  }, [categoryChoice, options, onReturnToRange]);
+    return options.find(category => category.id === categoryChoice.id);
+  }, [categoryChoice, options]);
   const selected = useMemo(() => selectedCategory ? asChartCategory(selectedCategory) : undefined, [selectedCategory]);
   const parent = selectedCategory && stats.categoriesById.get(JSON.stringify(selectedCategory.path.slice(0, -1)));
   const groups = useMemo(() => chartGroups(categories, selectedCategory, distinctSubcategoryColors),
@@ -120,12 +147,12 @@ function StatisticsContent({ stats, hourly, allDevices, rulesFailed, showTitles,
 
 function ManualActivityForm({ categories, onSubmit }: {
   categories: CategoryTotal[];
-  onSubmit(input: { activity: string; category: string[]; hours: number }): boolean;
+  onSubmit(input: { activity: string; category: string[]; hours: number }): { ok: boolean; error?: string };
 }): React.JSX.Element {
   const [categoryId, setCategoryId] = useState("");
   const [newCategory, setNewCategory] = useState("");
   const [activity, setActivity] = useState("");
-  const [hours, setHours] = useState("");
+  const [minutes, setMinutes] = useState("");
   const [error, setError] = useState("");
   const createCategory = categoryId === "__new__";
 
@@ -134,29 +161,25 @@ function ManualActivityForm({ categories, onSubmit }: {
     const name = activity.trim();
     const selectedCategory = categories.find(category => category.id === categoryId);
     const category = createCategory ? newCategory.trim() : selectedCategory?.path.at(-1);
-    const amount = Number(hours);
-    const dayStart = new Date();
-    dayStart.setHours(0, 0, 0, 0);
-    const elapsedHours = (Date.now() - dayStart.getTime()) / 3_600_000;
-    if (!name || !category || !Number.isFinite(amount) || amount <= 0 || amount > elapsedHours) {
-      setError(amount > elapsedHours
-        ? "Enter a duration that fits within today's elapsed time."
-        : "Enter an activity, category, and duration.");
+    const amount = Number(minutes);
+    if (!name || !category || !Number.isFinite(amount) || amount <= 0 || amount > 24 * 60) {
+      setError("Enter an activity, category, and minutes.");
       return;
     }
     const categoryPath = createCategory ? [category] : selectedCategory!.path;
-    if (!onSubmit({ activity: name, category: categoryPath, hours: amount })) {
-      setError("This activity could not be saved on this device.");
+    const result = onSubmit({ activity: name, category: categoryPath, hours: amount / 60 });
+    if (!result.ok) {
+      setError(result.error ?? "This activity could not be saved on this device.");
       return;
     }
     setActivity("");
-    setHours("");
+    setMinutes("");
     setError("");
   }
 
   return <section className="activity-glass-card activity-stat-card activity-stat-manual">
     <header className="activity-stat-card__heading">
-      <div><h3>Log today's activity</h3><p>Manual hours count as computer activity; 110% is deducted from computer Web Browsing first, then phone browsing if needed.</p></div>
+      <div><h3>Log activity</h3></div>
     </header>
     <form className="activity-stat-manual__form" onSubmit={submit}>
       <label>
@@ -178,9 +201,9 @@ function ManualActivityForm({ categories, onSubmit }: {
           placeholder="Category name" required value={newCategory} />
       </label>}
       <label className="activity-stat-manual__hours">
-        <span>Hours</span>
-        <input inputMode="decimal" max={24} min={0.25} onChange={event => setHours(event.target.value)}
-          placeholder="e.g. 1.5" required step={0.25} type="number" value={hours} />
+        <span>Minutes</span>
+        <input inputMode="decimal" max={24 * 60} min={0.01} onChange={event => setMinutes(event.target.value)}
+          placeholder="e.g. 45" required step="any" type="number" value={minutes} />
       </label>
       <button className="activity-stat-card__action activity-stat-manual__submit" type="submit">Add activity</button>
     </form>

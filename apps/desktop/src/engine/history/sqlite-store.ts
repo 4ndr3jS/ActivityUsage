@@ -21,8 +21,15 @@ export class SqliteHistoryStore implements HistoryStore {
     this.imports = new CollectionImporter(this.usage, replica);
     this.migrateHistory();
     this.recoverModelIdentities();
-    if (!this.usage.setting("reporting-timezone"))
-      this.usage.setSetting("reporting-timezone", Intl.DateTimeFormat().resolvedOptions().timeZone);
+    const systemZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (!this.usage.setting("reporting-timezone")) {
+      this.usage.setSetting("reporting-timezone", systemZone);
+      this.usage.setSetting("system-timezone", systemZone);
+    } else if (this.usage.setting("system-timezone") !== systemZone) {
+      // The dashboard displays the current system zone, so the engine must follow it.
+      this.usage.setSetting("system-timezone", systemZone);
+      this.usage.setSetting("reporting-timezone", systemZone);
+    }
   }
   static open(databasePath: string): SqliteHistoryStore {
     const database = openWritableSqlite(databasePath);
@@ -137,13 +144,14 @@ export class SqliteHistoryStore implements HistoryStore {
     return this.write(providerId, accountKey, localDay, payload, true);
   }
   sealDraftsBefore(providerId: string, today: string): HistoryDayRecord[] {
-    return this.getRange(providerId, "0000", today).flatMap((row) => {
-      if (row.sealed || row.localDay >= today || isEmptyHistoryPayload(row.payload)) return [];
-      const local = this.usage.get(row.id) ?? this.usage.localRecord(row.id);
-      if (local?.record.kind !== "usage_day") return [];
+    return this.usage.records(providerId, "0000", today).flatMap((local) => {
+      if (local.record.kind !== "usage_day" || local.record.dayState === "complete") return [];
+      const row = this.historyRow(local);
+      if (!row || row.localDay >= today || isEmptyHistoryPayload(row.payload)) return [];
       const updated = this.usage.put({ ...local.record, dayState: "complete" }, local.details, local.owner);
       this.usage.onChange?.();
-      return [this.historyRow(updated, row.accountKey)!];
+      const sealed = this.historyRow(updated, row.accountKey);
+      return sealed ? [sealed] : [];
     });
   }
   saveCollection(providerId: string, accountKey: string, analytics: import("@activityusage/contracts").LocalUsageAnalytics): void {
@@ -232,6 +240,7 @@ export class SqliteHistoryStore implements HistoryStore {
       row.payload.quotaMetrics = capacity.quotaMetrics;
       row.payload.windows = capacityWindows(capacity);
       row.payload.identity = capacity.planKey ? { plan: capacity.planKey } : null;
+      row.payload.credits = capacity.credits ?? null;
     }
     return row;
   }
@@ -270,18 +279,21 @@ export class SqliteHistoryStore implements HistoryStore {
       this.replica,
       payload.timeZone ?? this.reportingTimeZone(providerId, accountKey)
     );
-    let saved!: LocalRecord;
+    let stored: HistoryDayRecord | null = null;
     this.usage.transaction(() => {
-      saved = this.usage.put(record, JSON.stringify(row.payload));
+      const saved = this.usage.put(record, JSON.stringify(row.payload));
       this.usage.discardAnonymous(record.recordId);
       const capacity = toCapacity(row, this.replica);
       if (capacity) {
         this.usage.put(capacity, JSON.stringify(row.payload));
         this.usage.discardAnonymous(capacity.recordId);
       }
+      stored = this.historyRow(saved, accountKey);
+      if (!stored) throw new Error("The saved usage record could not be read back; the write was rejected.");
     });
     this.usage.onChange?.();
-    return this.historyRow(saved, accountKey)!;
+    if (!stored) throw new Error("The saved usage record could not be read back; the write was rejected.");
+    return stored;
   }
   private recoverModelIdentities(): void {
     if (this.usage.setting("model-identities-v3") === "1") return;

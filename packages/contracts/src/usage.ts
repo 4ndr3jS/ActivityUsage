@@ -43,6 +43,7 @@ export interface UsageDay extends BaseRecord {
 export interface CapacitySnapshot extends BaseRecord {
   kind: "capacity_snapshot";
   quotaMetrics?: QuotaMetric[];
+  credits?: { remaining: number; unit: string } | null;
   status: "available" | "partial" | "unavailable";
   planKey:
     | "free"
@@ -219,8 +220,21 @@ export function validateUsageRecord(value: unknown): UsageRecord {
       throw new Error("No-data usage must be zero.");
   }
   const hours = new Set<string>();
+  const timestampedLocalHours = new Set<number>();
+  const localOnlyHours = new Set<number>();
   for (const hour of value.hourly ?? []) {
-    const key = hour.utcStart ?? String(hour.localHour);
+    let key: string;
+    if (hour.utcStart) {
+      const instant = Date.parse(hour.utcStart);
+      if (!Number.isFinite(instant)) throw new Error("Invalid hour timestamp.");
+      key = new Date(instant).toISOString();
+      if (localOnlyHours.has(hour.localHour)) throw new Error("Duplicate hour.");
+      timestampedLocalHours.add(hour.localHour);
+    } else {
+      if (timestampedLocalHours.has(hour.localHour)) throw new Error("Duplicate hour.");
+      localOnlyHours.add(hour.localHour);
+      key = `local:${hour.localHour}`;
+    }
     if (hours.has(key)) throw new Error("Duplicate hour.");
     hours.add(key);
     if (hour.utcStart && value.timeZone) {
@@ -264,7 +278,7 @@ export function validateUsageRecord(value: unknown): UsageRecord {
 export function canonicalUsage(record: UsageRecord): string {
   return JSON.stringify(record, (_key, value: unknown) =>
     value && typeof value === "object" && !Array.isArray(value)
-      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
       : value
   );
 }

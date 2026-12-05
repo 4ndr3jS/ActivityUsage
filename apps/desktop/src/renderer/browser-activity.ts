@@ -20,7 +20,7 @@ export interface ActivitySpan {
 
 interface TabInterval extends ActivityWatchTab, ActivitySpan {
   host: string;
-  chapterTitle: boolean;
+  hasTitle: boolean;
 }
 
 const BROWSERS: Record<string, string> = {
@@ -106,7 +106,7 @@ export function createBrowserTabMatcher(events: ActivityWatchRecord[], tabs: Act
     const start = Date.parse(tab.timestamp);
     intervals.push({
       ...tab, start, end: start + tab.duration * 1000, host: browserHostname(source),
-      chapterTitle: Boolean(tab.title && source.id.startsWith("aw-watcher-example-reader-android_"))
+      hasTitle: Boolean(tab.title)
     });
   }
   const indexes = new Map([...tabsByBrowser].map(([key, intervals]) => [key, indexActivitySpans(intervals)]));
@@ -118,10 +118,10 @@ export function createBrowserTabMatcher(events: ActivityWatchRecord[], tabs: Act
     const key = `${event.device}:${browser}`;
     const host = browserHostname(source);
     const overlaps = indexes.get(key)?.(start, end) ?? [];
-    // The Android chapter watcher carries a page title even when the browser watcher only sees a domain.
+    // A watcher that supplies a page title is more useful than one that only sees a domain.
     return overlaps.filter(tab => tab.host ? tab.host === host : hostsByBrowser.get(key)?.size === 1)
       .sort((a, b) => Number(Boolean(b.host)) - Number(Boolean(a.host)) ||
-        Number(b.chapterTitle) - Number(a.chapterTitle) || b.start - a.start);
+        Number(b.hasTitle) - Number(a.hasTitle) || b.start - a.start);
   };
 }
 
