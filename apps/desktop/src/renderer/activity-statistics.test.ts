@@ -87,6 +87,13 @@ it("filters window title rankings by app while retaining app totals", () => {
   expect(rankActivity(stats, [work], "Play")).toEqual(allWork);
 });
 
+it("applies user category color overrides", () => {
+  const stats = buildActivityStatistics([
+    event(0, 60, "Editor", "Unrelated")
+  ], rules, period, false, false, undefined, [], { "Work": "#F04646" });
+  expect(stats.categoriesById.get('["Work"]')?.color).toEqual([240, 70, 70]);
+});
+
 it("assigns the primary colors by usage when categories have no explicit color", () => {
   const names = ["Analysis", "AI", "Programming", "Utilities"];
   const categories = names.map(name => ({
@@ -100,30 +107,42 @@ it("assigns the primary colors by usage when categories have no explicit color",
   ], categories, period, true, false);
 
   expect(stats.categories.map(category => category.path[0])).toEqual(["Analysis", "AI", "Programming", "Utilities"]);
-  expect(stats.categories.slice(0, 3).map(category => category.color)).toEqual([
-    PALETTE.red.fill, PALETTE.green.fill, PALETTE.blue.fill
+  expect(stats.categories.map(category => category.color)).toEqual([
+    PALETTE.red.fill, PALETTE.blue.fill, PALETTE.green.fill, [248, 229, 46]
   ]);
 });
 
-it("honors category colors from ActivityWatch and gives children distinct colors", () => {
+it("ranks subcategory colors by usage while keeping local overrides", () => {
+  const names = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta"];
   const categories: ActivityWatchCategory[] = [
-    ...rules,
     { path: ["Media"], color: "#ffffff", rule: { pattern: "^Media$", ignoreCase: false, fields: ["app"], priority: 10 } },
-    { path: ["Media", "Music"], color: "#123456", rule: { pattern: "^Music$", ignoreCase: false, fields: ["app"], priority: 20 } },
-    { path: ["Media", "Video"], color: null, rule: { pattern: "^Video$", ignoreCase: false, fields: ["app"], priority: 20 } }
+    ...names.map((name, index) => ({
+      path: ["Media", name], color: index === 1 ? "#123456" : null,
+      rule: { pattern: `^${name}$`, ignoreCase: false, fields: ["app"], priority: 20 }
+    }))
   ];
   const stats = buildActivityStatistics([
-    event(0, 30, "Music", null),
-    event(1, 20, "Video", null),
-    event(2, 10, "Media", null)
-  ], categories, period, true, false);
+    event(0, 60, "Alpha", null),
+    event(1, 50, "Beta", null),
+    event(2, 40, "Gamma", null),
+    event(3, 30, "Delta", null),
+    event(4, 20, "Epsilon", null),
+    event(5, 10, "Zeta", null)
+  ], categories, period, true, false, undefined, [], { "Media > Gamma": "#010203" });
   const media = stats.categoriesById.get('["Media"]')!;
-  const music = stats.categoriesById.get('["Media","Music"]')!;
-  const video = stats.categoriesById.get('["Media","Video"]')!;
+  const children = Object.fromEntries(media.children.map(child => [child.path.at(-1)!, child.color]));
+
   expect(media.color).toEqual([255, 255, 255]);
-  expect(music.color).toEqual([18, 52, 86]);
-  expect(video.color).not.toEqual(media.color);
-  expect(video.color).not.toEqual(music.color);
+  // ActivityWatch's per-child color is ignored, the local override wins, and the remaining
+  // children take the ranked palette in usage order.
+  expect(children).toEqual({
+    Alpha: PALETTE.red.fill,
+    Beta: PALETTE.blue.fill,
+    Gamma: [1, 2, 3],
+    Delta: PALETTE.green.fill,
+    Epsilon: [248, 229, 46],
+    Zeta: PALETTE.orange.fill
+  });
 });
 
 it("clips overlapping foreground events per device and splits time at hourly boundaries", () => {

@@ -1,5 +1,5 @@
-import defaultCategoryRules from "../../config/activity-category-rules.example.json";
-import { parseActivityCategoryRules } from "../shared/activity-category-rules";
+import defaultCategoryConfig from "../../config/activity-category-rules.example.json";
+import { parseActivityCategoryConfig } from "../shared/activity-category-rules";
 
 /** The bundled fallback used when no editable file is available. */
-export const DEFAULT_ACTIVITY_CATEGORY_RULES = parseActivityCategoryRules(defaultCategoryRules);
+export const DEFAULT_ACTIVITY_CATEGORY_CONFIG = parseActivityCategoryConfig(defaultCategoryConfig);

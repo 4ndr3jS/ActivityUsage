@@ -6,9 +6,11 @@ import { indexPhonePdfs } from "./pdf-reading";
 import { PALETTE, type Rgb } from "./components/dither-kit/palette";
 
 const UNCATEGORIZED_COLOR: Rgb = [174, 179, 189];
+// Siblings are ranked by usage: the first four get red, blue, green, and yellow in that order.
+// Later categories fall back to the remaining distinct hues.
 const PREFERRED_COLORS: Rgb[] = [
-  PALETTE.red.fill, PALETTE.green.fill, PALETTE.blue.fill, PALETTE.orange.fill,
-  [146, 101, 240], [248, 229, 46], [0, 220, 219], [230, 102, 176], [176, 136, 102], [164, 233, 95]
+  PALETTE.red.fill, PALETTE.blue.fill, PALETTE.green.fill, [248, 229, 46], PALETTE.orange.fill,
+  [146, 101, 240], [0, 220, 219], [230, 102, 176], [176, 136, 102], [164, 233, 95]
 ];
 // Subcategories get their own hue instead of a tint of the parent. Drilling into a parent used to
 // paint every child the same hue because the candidates were limited to the parent's color family.
@@ -69,17 +71,24 @@ export function buildActivityStatistics(
   hourly: boolean,
   showTitles: boolean,
   context?: Pick<ActivityWatchSnapshot, "buckets" | "tabs" | "pdfs">,
-  configuredRules: CompiledActivityCategoryRule[] = []
+  configuredRules: CompiledActivityCategoryRule[] = [],
+  colorOverrides: Record<string, string> = {}
 ): ActivityStatistics {
   const { rules, unsupported } = compileActivityCategories(categories);
   const categoryPaths = new Map(categories.map(category => [
     JSON.stringify(category.path.map(part => part.toLowerCase())),
     category.path
   ]));
-  const configuredColors = new Map<string, Rgb>();
+  const activityWatchColors = new Map<string, Rgb>();
   for (const category of categories) {
     const color = parseHexColor(category.color);
-    if (color) configuredColors.set(JSON.stringify(category.path), color);
+    if (color) activityWatchColors.set(JSON.stringify(category.path), color);
+  }
+  const localColors = new Map<string, Rgb>();
+  for (const [path, value] of Object.entries(colorOverrides)) {
+    const color = parseHexColor(value);
+    const parts = path.split(">").map(part => part.trim()).filter(Boolean);
+    if (color && parts.length) localColors.set(JSON.stringify(parts), color);
   }
   // A manual activity named after a direct child category belongs in that child,
   // e.g. "Writing" logged under Work should count as Work > Writing.
@@ -199,7 +208,7 @@ export function buildActivityStatistics(
 
   roots.sort(byTime);
   for (const category of categoriesById.values()) category.children.sort(byTime);
-  assignCategoryColors(roots, categoriesById, configuredColors);
+  assignCategoryColors(roots, categoriesById, activityWatchColors, localColors);
   return {
     total,
     categories: roots,
@@ -275,19 +284,21 @@ export function applicationRankColors(categoryColor: Rgb, count: number): Rgb[] 
 function assignCategoryColors(
   roots: CategoryTotal[],
   categories: ReadonlyMap<string, CategoryTotal>,
-  configuredColors: ReadonlyMap<string, Rgb>
+  activityWatchColors: ReadonlyMap<string, Rgb>,
+  localColors: ReadonlyMap<string, Rgb>
 ): void {
-  const used = [...configuredColors.entries()]
+  const configured = (id: string) => localColors.get(id) ?? activityWatchColors.get(id);
+  const used = [...activityWatchColors.entries(), ...localColors.entries()]
     .filter(([id]) => categories.has(id))
     .map(([, color]) => color);
   const usedKeys = new Set(used.map(color => color.join(",")));
 
   for (const root of roots) {
-    const color = configuredColors.get(root.id);
+    const color = configured(root.id);
     if (color) root.color = color;
   }
 
-  const uncategorized = roots.find(root => root.path[0] === "Uncategorized" && !configuredColors.has(root.id));
+  const uncategorized = roots.find(root => root.path[0] === "Uncategorized" && !configured(root.id));
   if (uncategorized) {
     uncategorized.color = UNCATEGORIZED_COLOR;
     used.push(UNCATEGORIZED_COLOR);
@@ -295,7 +306,7 @@ function assignCategoryColors(
   }
 
   const preferred = PREFERRED_COLORS.filter(color => !usedKeys.has(color.join(","))).values();
-  const otherRoots = roots.filter(root => !configuredColors.has(root.id) && root !== uncategorized)
+  const otherRoots = roots.filter(root => !configured(root.id) && root !== uncategorized)
     .sort((left, right) => byTime(left, right) || left.id.localeCompare(right.id));
   for (const category of otherRoots) {
     category.color = preferred.next().value ?? distinctColor(used, ADDITIONAL_COLORS);
@@ -303,22 +314,27 @@ function assignCategoryColors(
     usedKeys.add(category.color.join(","));
   }
 
-  const taken = new Set(usedKeys);
-
   function colorChildren(parent: CategoryTotal): void {
     if (!parent.children.length) return;
-    const nearby = [parent.color, ...parent.children.flatMap(child => {
-      const color = configuredColors.get(child.id);
-      return color ? [color] : [];
-    })];
+    // Children are already sorted by usage. Local overrides keep their color; the rest take the
+    // ranked palette in order, skipping any hue an override already used in this sibling group.
+    const siblingColors: Rgb[] = [];
+    const siblingKeys = new Set<string>();
+    let rankedIndex = 0;
     for (const child of parent.children) {
-      // Distinctness only needs to hold among the children shown together; keeping the global
-      // `taken` set here made later siblings fall back to near-identical hues once the palette
-      // was exhausted by unrelated categories.
-      const color = configuredColors.get(child.id) ?? distinctColor(nearby, CHILD_COLORS);
+      let color = localColors.get(child.id);
+      if (!color) {
+        while (rankedIndex < PREFERRED_COLORS.length) {
+          const candidate = PREFERRED_COLORS[rankedIndex++];
+          if (siblingKeys.has(candidate.join(","))) continue;
+          color = candidate;
+          break;
+        }
+        color ??= distinctColor(siblingColors, CHILD_COLORS);
+      }
       child.color = color;
-      taken.add(child.color.join(","));
-      nearby.push(child.color);
+      siblingColors.push(color);
+      siblingKeys.add(color.join(","));
     }
     for (const child of parent.children) colorChildren(child);
   }

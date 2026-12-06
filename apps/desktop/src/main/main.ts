@@ -17,7 +17,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSy
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { readActivityWatchCategories, readActivityWatchData } from "../shared/activitywatch";
-import { parseActivityCategoryRules } from "../shared/activity-category-rules";
+import { parseActivityCategoryConfig } from "../shared/activity-category-rules";
 import defaultCategoryRules from "../../config/activity-category-rules.example.json";
 import { configureAutoUpdates, type DesktopUpdater } from "./updates";
 import { DOWNLOAD_PAGE_URL } from "./update-feed";
@@ -183,9 +183,9 @@ function registerIPC(): void {
         mkdirSync(path.dirname(filePath), { recursive: true });
         writeFileSync(filePath, JSON.stringify(defaultCategoryRules, null, 2), { encoding: "utf8", mode: 0o600 });
       }
-      return parseActivityCategoryRules(JSON.parse(readFileSync(filePath, "utf8")));
+      return parseActivityCategoryConfig(JSON.parse(readFileSync(filePath, "utf8")));
     } catch {
-      return parseActivityCategoryRules(defaultCategoryRules);
+      return parseActivityCategoryConfig(defaultCategoryRules);
     }
   });
   ipcMain.handle(IPC.manualActivityEntriesLoad, event => {

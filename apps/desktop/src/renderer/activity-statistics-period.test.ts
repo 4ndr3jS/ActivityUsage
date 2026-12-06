@@ -8,7 +8,7 @@ const snapshot = (): ActivityWatchSnapshot => ({
 const period = (start: string, end: string) => ({ start: new Date(start), end: new Date(end) });
 const day = 24 * 60 * 60 * 1000;
 
-it("keeps statistics on the selected period while a range is loading", () => {
+it("does not show 30-day history while a 90-day selection is loading", () => {
   const selected = period("2026-09-05T00:00:00.000Z", "2026-12-04T00:00:00.000Z");
   const history = snapshot();
   const source = selectActivityStatisticsSource({
@@ -21,6 +21,21 @@ it("keeps statistics on the selected period while a range is loading", () => {
   });
 
   expect(source.period).toBe(selected);
+  expect(source.snapshot).toBeUndefined();
+});
+
+it("uses history as a loading stand-in only when it covers the selection", () => {
+  const selected = period("2026-11-04T00:00:00.000Z", "2026-12-04T00:00:00.000Z");
+  const history = snapshot();
+  const source = selectActivityStatisticsSource({
+    timelinePeriod: null,
+    period: selected,
+    range: 30,
+    snapshot: undefined,
+    historySnapshot: history,
+    historyPeriod: selected
+  });
+
   expect(source.snapshot).toBe(history);
 });
 

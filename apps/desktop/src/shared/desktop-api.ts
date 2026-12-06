@@ -83,6 +83,16 @@ export interface ActivityCategoryRule {
   ignoreCase?: boolean;
 }
 
+/** Optional user-local category color overrides, keyed by "Parent > Child". */
+export interface ActivityCategoryConfig {
+  rules: ActivityCategoryRule[];
+  colors: Record<string, string>;
+  /** Category paths whose children should stay visible but not be drilled into. */
+  flat: string[][];
+  /** Category paths whose children should be ignored so the category shows apps instead. */
+  leaf: string[][];
+}
+
 export interface ManualActivityEntry {
   id: string;
   activity: string;
@@ -211,7 +221,7 @@ export interface ActivityUsageDesktopAPI {
   refreshAll(): Promise<DashboardState>;
   getActivityWatchData(range: ActivityWatchRange): Promise<ActivityWatchSnapshot>;
   getActivityWatchCategories(): Promise<ActivityWatchCategory[]>;
-  getActivityCategoryRules(): Promise<ActivityCategoryRule[]>;
+  getActivityCategoryRules(): Promise<ActivityCategoryConfig>;
   getManualActivityEntries(): Promise<ManualActivityEntry[]>;
   getSyncedManualActivityEntries(): Promise<ManualActivityEntry[]>;
   saveManualActivityEntries(entries: ManualActivityEntry[]): Promise<void>;

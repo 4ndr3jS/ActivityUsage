@@ -1,4 +1,4 @@
-import type { ActivityCategoryRule } from "./desktop-api";
+import type { ActivityCategoryConfig, ActivityCategoryRule } from "./desktop-api";
 
 const ALLOWED_FIELDS = new Set(["app", "title", "url", "domain", "$domain", "filename"]);
 const MAX_RULES = 100;
@@ -42,4 +42,59 @@ export function parseActivityCategoryRules(value: unknown): ActivityCategoryRule
     });
   }
   return rules;
+}
+
+function parseCategoryPathList(value: unknown, key: "flat" | "leaf"): string[][] {
+  if (!isRecord(value) || !Array.isArray(value[key])) return [];
+  const paths: string[][] = [];
+  const seen = new Set<string>();
+  for (const entry of value[key].slice(0, MAX_RULES)) {
+    const path = Array.isArray(entry)
+      ? entry.filter((part): part is string => typeof part === "string" && Boolean(part.trim())).map(part => part.trim())
+      : typeof entry === "string"
+        ? entry.split(">").map(part => part.trim()).filter(Boolean)
+        : [];
+    if (!path.length || path.length > MAX_CATEGORY_DEPTH ||
+      path.some(part => part.length > MAX_PART_LENGTH)) continue;
+    const pathKey = JSON.stringify(path);
+    if (seen.has(pathKey)) continue;
+    seen.add(pathKey);
+    paths.push(path);
+  }
+  return paths;
+}
+
+/** User-local flat categories: their children stay visible but cannot be selected. */
+export function parseActivityCategoryFlatCategories(value: unknown): string[][] {
+  return parseCategoryPathList(value, "flat");
+}
+
+/** User-local leaf categories: their children are ignored and apps are shown instead. */
+export function parseActivityCategoryLeafCategories(value: unknown): string[][] {
+  return parseCategoryPathList(value, "leaf");
+}
+
+/** User-local color overrides keyed by category path, e.g. "Games > Sample Game". */
+export function parseActivityCategoryColors(value: unknown): Record<string, string> {
+  if (!isRecord(value) || !isRecord(value.colors)) return {};
+  const colors: Record<string, string> = {};
+  for (const [rawPath, rawColor] of Object.entries(value.colors).slice(0, MAX_RULES)) {
+    if (typeof rawColor !== "string") continue;
+    const color = rawColor.trim();
+    if (!/^#?(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(color)) continue;
+    const path = rawPath.split(">").map(part => part.trim()).filter(Boolean);
+    if (!path.length || path.length > MAX_CATEGORY_DEPTH ||
+      path.some(part => part.length > MAX_PART_LENGTH)) continue;
+    colors[path.join(" > ")] = color.startsWith("#") ? color : `#${color}`;
+  }
+  return colors;
+}
+
+export function parseActivityCategoryConfig(value: unknown): ActivityCategoryConfig {
+  return {
+    rules: parseActivityCategoryRules(value),
+    colors: parseActivityCategoryColors(value),
+    flat: parseActivityCategoryFlatCategories(value),
+    leaf: parseActivityCategoryLeafCategories(value)
+  };
 }

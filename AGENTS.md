@@ -7,6 +7,7 @@
 - Optional user rules live in `activity-category-rules.json` under the app's user-data directory on desktop, or the selected sync folder on Android. The bundled file is `apps/desktop/config/activity-category-rules.example.json`.
 - The Android app in `apps/android` is the standalone companion. The user's merged ActivityWatch + Syncthing build is produced outside this repository; never install the standalone APK over the merged app.
 - Manual activity uses minutes in the UI and stores hours internally. Entries may span midnight and accept decimal minutes.
+- Desktop and Android share a sync contract: the format of `activity-category-rules.json`, manual entries, and the sync folder contents. Change it only when the request explicitly asks, and update both apps together.
 
 ## Privacy
 
@@ -20,6 +21,8 @@
 
 - Desktop: run `bun run check`, then `bun run desktop:package`.
 - Android companion: check `adb devices` first. Install with `adb install -r`; never uninstall, because the signing key and app data must be preserved.
+- Android work is not done until the standalone companion is installed with `adb install -r` and smoke-tested on the phone (never on the merged build).
+- For sync changes, test with both devices online, then with one offline and reconnected.
 - Verify against real data: desktop ActivityWatch on `5600`, phone embedded ActivityWatch on `5601` via `adb forward`, and the phone `test.db`/UsageStats history. Do not trust UI cache alone.
 - Never round-trip text through PowerShell `Get-Content | Set-Content`; it corrupts UTF-8. Use the edit/write tools or .NET UTF-8 APIs.
 - Batch rebuilds. Desktop packaging and Android builds take several minutes; collect changes and build once.
@@ -28,3 +31,4 @@
 
 - Prefer the simplest implementation that fully meets the current requirements.
 - Do not add backward-compatibility layers unless the current task requires them.
+- Existing data and sync formats must keep working; that is a constraint, not a reason to

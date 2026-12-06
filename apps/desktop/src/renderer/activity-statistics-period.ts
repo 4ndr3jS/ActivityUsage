@@ -27,13 +27,17 @@ export interface ActivityStatisticsSource {
 export function selectActivityStatisticsSource(input: ActivityStatisticsSourceInput): ActivityStatisticsSource {
   const period = input.timelinePeriod
     ?? (input.range === "all" && !input.snapshot && input.historySnapshot ? input.historyPeriod : input.period);
-  const historyOverlaps = Boolean(input.historySnapshot
-    && input.historyPeriod.start < period.end
-    && input.historyPeriod.end > period.start);
+  // A cached history snapshot may only be used as a loading stand-in when it
+  // covers the whole selected period. A 30-day history snapshot must not be
+  // rendered under a 90-day selection: that produces a chart with 30 days of
+  // bars, a 90-day header, and the wrong total.
+  const historyCovers = Boolean(input.historySnapshot
+    && input.historyPeriod.start <= period.start
+    && input.historyPeriod.end >= period.end);
   return {
     period,
     snapshot: input.timelinePeriod
       ? input.snapshot ?? undefined
-      : input.snapshot ?? (historyOverlaps ? input.historySnapshot : undefined)
+      : input.snapshot ?? (historyCovers ? input.historySnapshot : undefined)
   };
 }
