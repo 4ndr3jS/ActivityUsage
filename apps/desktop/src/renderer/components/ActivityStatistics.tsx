@@ -25,6 +25,8 @@ interface StatisticsControls {
   rulesFailed: boolean;
   showTitles: boolean;
   distinctSubcategoryColors: boolean;
+  flatCategories: string[][];
+  leafCategories: string[][];
   onToggleTitles(): void;
   onToggleSubcategoryColors(): void;
   onSelectPeriod(index: number): void;
@@ -65,14 +67,28 @@ function StatisticsSkeleton(): React.JSX.Element {
   </div>;
 }
 
-function StatisticsContent({ stats, hourly, allDevices, rulesFailed, showTitles, distinctSubcategoryColors,
-  onToggleTitles, onToggleSubcategoryColors, onSelectPeriod, onReturnToRange, onAddManualActivity }:
+function StatisticsContent({ stats, hourly, allDevices, rulesFailed, showTitles, distinctSubcategoryColors, flatCategories,
+  leafCategories, onToggleTitles, onToggleSubcategoryColors, onSelectPeriod, onReturnToRange, onAddManualActivity }:
   StatisticsControls & { stats: Statistics }): React.JSX.Element {
   const [categoryChoice, setCategoryChoice] = useState<CategoryTotal | null>(null);
   const [appName, setAppName] = useState<string | null>(null);
-  const categories = useMemo(() => distinctSubcategoryColors ? stats.categories :
-    stats.categories.map(category => inheritCategoryColor(category, category.color)), [stats.categories, distinctSubcategoryColors]);
-  const options = useMemo(() => flattenCategories(categories), [categories]);
+  const categories = useMemo(() => {
+    const colored = distinctSubcategoryColors ? stats.categories :
+      stats.categories.map(category => inheritCategoryColor(category, category.color));
+    return colored.map(category => collapseLeafCategories(category, leafCategories));
+  }, [stats.categories, distinctSubcategoryColors, leafCategories]);
+  const frozenCategoryIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const category of stats.categoriesById.values()) {
+      if (flatCategories.some(flat => flat.length < category.path.length
+        && flat.every((part, index) => part === category.path[index]))
+        || leafCategories.some(leaf => leaf.length < category.path.length
+          && leaf.every((part, index) => part === category.path[index]))) ids.add(category.id);
+    }
+    return ids;
+  }, [flatCategories, leafCategories, stats.categoriesById]);
+  const options = useMemo(() => flattenCategories(categories)
+    .filter(category => !frozenCategoryIds.has(category.id)), [categories, frozenCategoryIds]);
   const selectedCategory = useMemo(() => {
     if (!categoryChoice) return undefined;
     return options.find(category => category.id === categoryChoice.id);
@@ -95,12 +111,33 @@ function StatisticsContent({ stats, hourly, allDevices, rulesFailed, showTitles,
     }))
     : undefined, [isLeaf, distinctSubcategoryColors, appCount, swatches, applications]);
   const filteredApp = ranks.apps.some(row => row.label === appName) ? appName : null;
+  const timelineApplication = useMemo<ChartCategory | undefined>(() => {
+    if (!selectedCategory || !filteredApp) return undefined;
+    const index = applications.findIndex(application => application.label === filteredApp);
+    if (index < 0) return undefined;
+    const application = applications[index];
+    return {
+      id: `app:${application.label}`, label: application.label, seconds: application.seconds,
+      color: swatches?.[index] ?? selectedCategory.color, application: true
+    };
+  }, [applications, filteredApp, selectedCategory, swatches]);
+  const timelineApplicationIds = useMemo(() => {
+    if (!selectedCategory || !timelineApplication) return undefined;
+    return stats.ranks
+      .filter(rank => rank.path.length >= selectedCategory.path.length
+        && selectedCategory.path.every((part, index) => part === rank.path[index]))
+      .map(rank => JSON.stringify(rank.path));
+  }, [selectedCategory, stats.ranks, timelineApplication]);
+  const timelineGroups = useMemo(() => timelineApplication ? [timelineApplication] : appGroups ?? groups,
+    [appGroups, groups, timelineApplication]);
   const titles = useMemo(() => filteredApp ? ranks.titles : ranks.titles.filter(row => !row.unrecordedTitle), [filteredApp, ranks.titles]);
   const message = rulesFailed ? "Couldn’t load the latest category rules from ActivityWatch."
     : stats.unsupportedRules > 0 ? `${stats.unsupportedRules} category ${stats.unsupportedRules === 1 ? "rule could" : "rules could"} not be read.` : null;
 
   function chooseCategory(id: string): void {
-    setCategoryChoice(stats.categoriesById.get(id) ?? null);
+    const category = stats.categoriesById.get(id);
+    if (category && frozenCategoryIds.has(category.id)) return;
+    setCategoryChoice(category ?? null);
     setAppName(null);
   }
 
@@ -110,13 +147,15 @@ function StatisticsContent({ stats, hourly, allDevices, rulesFailed, showTitles,
 
   return <div className="activity-statistics">
     <div className="activity-statistics__charts">
-      <CategoryTimeline stats={stats} groups={appGroups ?? groups} selected={selectedCategory} hourly={hourly} allDevices={allDevices}
+      <CategoryTimeline stats={stats} groups={timelineGroups} selected={selectedCategory} hourly={hourly} allDevices={allDevices}
+        applicationIds={timelineApplicationIds}
         distinctSubcategoryColors={distinctSubcategoryColors}
         onSelectPeriod={onSelectPeriod} onReturnToRange={onReturnToRange} />
       <CategoryMix total={selected?.seconds ?? stats.total} groups={groups} selected={selected} parentLabel={parent?.path.at(-1)}
         distinctSubcategoryColors={distinctSubcategoryColors} onToggleSubcategoryColors={onToggleSubcategoryColors}
         onSelect={chooseCategory} onBack={() => chooseCategory(parent?.id ?? "")}
         applications={applications} appGroups={appGroups} swatches={swatches} isLeaf={isLeaf}
+        frozenIds={frozenCategoryIds}
         selectedApp={filteredApp} onSelectApp={chooseApp} />
     </div>
     {message && <p className="activity-statistics__status" role="status">{message}</p>}
@@ -128,6 +167,7 @@ function StatisticsContent({ stats, hourly, allDevices, rulesFailed, showTitles,
       <section className="activity-glass-card activity-stat-card">
         <header className="activity-stat-card__heading"><div><h3>Category tree</h3><p>Category totals include subcategories.</p></div></header>
         {categories.length ? <CategoryTree categories={categories} selected={selectedCategory}
+          frozenIds={frozenCategoryIds}
           onSelect={id => chooseCategory(selected?.id === id ? parent?.id ?? "" : id)} />
           : <p className="activity-stat-card__empty">No categories in this period.</p>}
       </section>
@@ -240,8 +280,10 @@ function chartConfig(groups: ChartCategory[]): ChartConfig {
   return Object.fromEntries(groups.map(group => [group.id, { label: group.label, color: group.color }]));
 }
 
-function CategoryTimeline({ stats, groups, selected, hourly, allDevices, distinctSubcategoryColors, onSelectPeriod, onReturnToRange }: {
-  stats: Statistics; groups: ChartCategory[]; selected?: CategoryTotal; hourly: boolean; allDevices: boolean;
+function CategoryTimeline({ stats, groups, selected, applicationIds, hourly, allDevices, distinctSubcategoryColors,
+  onSelectPeriod, onReturnToRange }: {
+  stats: Statistics; groups: ChartCategory[]; selected?: CategoryTotal; applicationIds?: string[];
+  hourly: boolean; allDevices: boolean;
   distinctSubcategoryColors: boolean;
   onSelectPeriod(index: number): void; onReturnToRange?(): void;
 }): React.JSX.Element {
@@ -253,15 +295,20 @@ function CategoryTimeline({ stats, groups, selected, hourly, allDevices, distinc
     ...(merged ? { total: period.totals.get(merged.id) ?? 0 } : {}),
     ...Object.fromEntries(groups.map(group => {
       if (group.application && selected) {
-        return [group.id, period.applicationTotals.get(selected.id)?.get(group.label) ?? 0];
+        const ids = applicationIds?.length ? applicationIds : [selected.id];
+        return [group.id, ids.reduce((seconds, id) =>
+          seconds + (period.applicationTotals.get(id)?.get(group.label) ?? 0), 0)];
       }
       return [group.id, group.direct && selected ? directCategoryTime(selected, period.totals) : period.totals.get(group.id) ?? 0];
     }))
-  })), [groups, merged, selected, stats.periods]);
+  })), [applicationIds, groups, merged, selected, stats.periods]);
   const view = hourly ? "By hour" : stats.periods.some(period => period.label.includes(" – ")) ? "By date range" : "By day";
-  const subtitle = (selected ? `${selected.path.join(" › ")} · ${view.toLowerCase()}` : view)
+  const application = groups.length === 1 && groups[0].application ? groups[0] : undefined;
+  const subtitle = (selected
+    ? `${selected.path.join(" › ")}${application ? ` › ${application.label}` : ""} · ${view.toLowerCase()}`
+    : view)
     + (allDevices ? " · Computer and phone time are added" : "");
-  const total = selected?.seconds ?? stats.total;
+  const total = application?.seconds ?? selected?.seconds ?? stats.total;
   const periodKey = `${stats.periods[0]?.start}:${stats.periods.at(-1)?.end}:${hourly}`;
 
   return <section className="activity-glass-card activity-stat-card activity-stat-timeline-card">
@@ -318,7 +365,7 @@ function TimelineBarActions({ periods, onSelectPeriod }: {
 TimelineBarActions.chartLayer = "dom" as const;
 
 function CategoryMix({ total, groups, selected, parentLabel, distinctSubcategoryColors, onToggleSubcategoryColors, onSelect, onBack,
-  applications, appGroups, swatches, isLeaf, selectedApp, onSelectApp }: {
+  applications, appGroups, swatches, isLeaf, frozenIds, selectedApp, onSelectApp }: {
   total: number; groups: ChartCategory[]; selected?: ChartCategory; parentLabel?: string;
   distinctSubcategoryColors: boolean;
   onToggleSubcategoryColors(): void;
@@ -327,13 +374,16 @@ function CategoryMix({ total, groups, selected, parentLabel, distinctSubcategory
   appGroups?: ChartCategory[];
   swatches?: readonly Rgb[];
   isLeaf: boolean;
+  frozenIds: ReadonlySet<string>;
   selectedApp: string | null;
   onSelectApp(label: string): void;
 }): React.JSX.Element {
   const pieGroups = appGroups ?? groups;
   const config = useMemo(() => chartConfig(pieGroups), [pieGroups]);
+  const canSelectSlice = Boolean(appGroups) || pieGroups.some(group => !frozenIds.has(group.id));
 
   function chooseSlice(id: string): void {
+    if (frozenIds.has(id)) return;
     if (appGroups) {
       const app = appGroups.find(group => group.id === id);
       if (app) onSelectApp(app.label);
@@ -355,7 +405,7 @@ function CategoryMix({ total, groups, selected, parentLabel, distinctSubcategory
       <div className="activity-stat-mix__ring">
         <div className="activity-stat-mix__plot" aria-hidden="true">
           <PieChart config={config} data={pieGroups} dataKey="seconds" nameKey="id" innerRadius={0.70}
-            onSlicePress={chooseSlice}
+            onSlicePress={canSelectSlice ? chooseSlice : undefined}
             margins={{ top: 6, right: 6, bottom: 6, left: 6 }} animate={false} expandOnHover={false}><Pie variant="solid" /></PieChart>
         </div>
         {selected
@@ -371,17 +421,30 @@ function CategoryMix({ total, groups, selected, parentLabel, distinctSubcategory
             <span className="activity-stat-swatch" style={{ backgroundColor: rgb(group.color) }} />
             <span>{group.label}</span><strong title={formatTime(group.seconds)}>{share < 0.0005 ? `<${percent.format(0.001)}` : percent.format(share)}</strong>
           </>;
-          return <li key={group.id}>{group.id === selected?.id
-            ? <div className="activity-stat-mix__legend-row">{content}</div>
+          const frozen = frozenIds.has(group.id);
+          return <li key={group.id}>{group.id === selected?.id || frozen
+            ? <div className={`activity-stat-mix__legend-row${frozen ? " activity-stat-mix__legend-row--flat" : ""}`}>{content}</div>
             : <button type="button" className="activity-stat-mix__legend-row" onClick={() => onSelect(group.id)}>{content}</button>}
           </li>;
         })}</ul>}
         {isLeaf && <section className="activity-stat-mix__apps" aria-label="Top applications">
           <h4>Top applications</h4>
-          <div className="activity-stat-mix__scroll">
-            <RankList rows={applications} empty="No app activity in this selection." swatches={swatches}
-              selectedRow={selectedApp} onSelectRow={onSelectApp} />
-          </div>
+          <ul className="activity-stat-mix__legend activity-stat-mix__scroll">
+            {applications.length ? applications.map((application, index) => {
+              const share = total > 0 ? application.seconds / total : 0;
+              const color = swatches?.[index] ?? selected?.color;
+              return <li key={application.label}>
+                <button type="button" className="activity-stat-mix__legend-row"
+                  aria-pressed={selectedApp === application.label}
+                  title={`${formatTime(application.seconds)} of ${formatTime(total)}`}
+                  onClick={() => onSelectApp(application.label)}>
+                  {color && <span className="activity-stat-swatch" style={{ backgroundColor: rgb(color) }} />}
+                  <span>{application.label}</span>
+                  <strong>{share < 0.0005 ? `<${percent.format(0.001)}` : percent.format(share)}</strong>
+                </button>
+              </li>;
+            }) : <li className="activity-stat-card__empty">No app activity in this selection.</li>}
+          </ul>
         </section>}
       </div>
     </div> : <p className="activity-stat-card__empty">No recorded activity.</p>}
@@ -424,29 +487,36 @@ function CategoryFilter({ options, selected, onSelect }: {
   </div>;
 }
 
-type CategoryTreeProps = { selected?: CategoryTotal; onSelect(id: string): void };
+type CategoryTreeProps = { selected?: CategoryTotal; frozenIds: ReadonlySet<string>; onSelect(id: string): void };
 
 function CategoryTree({ categories, ...props }: CategoryTreeProps & { categories: CategoryTotal[] }): React.JSX.Element {
   return <ul className="activity-stat-tree">{categories.map(category => <CategoryTreeItem key={category.id} category={category} {...props} />)}</ul>;
 }
 
-function CategoryTreeItem({ category, selected, onSelect }: CategoryTreeProps & { category: CategoryTotal }): React.JSX.Element {
+function CategoryTreeItem({ category, selected, frozenIds, onSelect }: CategoryTreeProps & { category: CategoryTotal }): React.JSX.Element {
   const [expanded, setExpanded] = useState<boolean>();
+  const frozen = frozenIds.has(category.id);
   const label = category.path.at(-1);
   const selectedBranch = Boolean(selected && selected.path.length >= category.path.length
     && category.path.every((part, index) => part === selected.path[index]));
   const isOpen = expanded ?? selectedBranch;
+  const content = <>
+    <span className="activity-stat-swatch" style={{ backgroundColor: rgb(category.color) }} />
+    <span className="activity-stat-tree__name">{label}</span><strong>{formatTime(category.seconds)}</strong>
+  </>;
   return <li>
     <div className="activity-stat-tree__row">
-      {category.children.length > 0 && <button className="activity-stat-tree__expand" type="button"
+      {category.children.length > 0 && !frozen && <button className="activity-stat-tree__expand" type="button"
         aria-label={`${isOpen ? "Collapse" : "Expand"} ${label}`} aria-expanded={isOpen}
         onClick={() => setExpanded(!isOpen)}><ChevronRightIcon aria-hidden="true" /></button>}
-      <button className="activity-stat-tree__select" type="button" aria-pressed={selected?.id === category.id} onClick={() => onSelect(category.id)}>
-        <span className="activity-stat-swatch" style={{ backgroundColor: rgb(category.color) }} />
-        <span className="activity-stat-tree__name">{label}</span><strong>{formatTime(category.seconds)}</strong>
-      </button>
+      {frozen
+        ? <div className="activity-stat-tree__select activity-stat-tree__select--flat">{content}</div>
+        : <button className="activity-stat-tree__select" type="button" aria-pressed={selected?.id === category.id} onClick={() => onSelect(category.id)}>
+          {content}
+        </button>}
     </div>
-    {category.children.length > 0 && isOpen && <CategoryTree categories={category.children} selected={selected} onSelect={onSelect} />}
+    {category.children.length > 0 && !frozen && isOpen &&
+      <CategoryTree categories={category.children} selected={selected} frozenIds={frozenIds} onSelect={onSelect} />}
   </li>;
 }
 
@@ -456,6 +526,20 @@ function flattenCategories(categories: CategoryTotal[]): CategoryTotal[] {
 
 function inheritCategoryColor(category: CategoryTotal, color: CategoryTotal["color"]): CategoryTotal {
   return { ...category, color, children: category.children.map(child => inheritCategoryColor(child, color)) };
+}
+
+function collapseLeafCategories(category: CategoryTotal, leafCategories: readonly string[][]): CategoryTotal {
+  if (leafCategories.some(path => path.length === category.path.length
+    && path.every((part, index) => part === category.path[index]))) {
+    return category.children.length ? { ...category, children: [] } : category;
+  }
+  let changed = false;
+  const children = category.children.map(child => {
+    const next = collapseLeafCategories(child, leafCategories);
+    if (next !== child) changed = true;
+    return next;
+  });
+  return changed ? { ...category, children } : category;
 }
 
 function RankCard({ title, subtitle, action, children }: {

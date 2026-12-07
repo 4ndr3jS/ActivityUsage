@@ -21,7 +21,7 @@ import { activitySnapshotKey, coveringActivitySnapshot, createActivitySnapshotCa
 import { appLabel } from "../app-label";
 import { buildActivityStatistics } from "../activity-statistics";
 import { compileConfiguredCategoryRules } from "../activity-categories";
-import { DEFAULT_ACTIVITY_CATEGORY_RULES } from "../activity-category-rules";
+import { DEFAULT_ACTIVITY_CATEGORY_CONFIG } from "../activity-category-rules";
 import { selectActivityStatisticsSource } from "../activity-statistics-period";
 import { manualActivityRecords, manualRecordKey, placeManualActivity, withManualActivities } from "../manual-activity";
 import { formatPeriodLabel, shiftDay, todayDay, type AnalyticsRange } from "../personal-analytics";
@@ -89,7 +89,10 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
   const autoRequestRunning = useRef(false);
   const [snapshots, setSnapshots] = useState<ReadonlyMap<string, ActivityWatchSnapshot>>(() => new Map());
   const [categoryRules, setCategoryRules] = useState<ActivityWatchCategory[]>([]);
-  const [configuredCategoryRules, setConfiguredCategoryRules] = useState(() => compileConfiguredCategoryRules(DEFAULT_ACTIVITY_CATEGORY_RULES));
+  const [configuredCategoryRules, setConfiguredCategoryRules] = useState(() => compileConfiguredCategoryRules(DEFAULT_ACTIVITY_CATEGORY_CONFIG.rules));
+  const [configuredCategoryColors, setConfiguredCategoryColors] = useState<Record<string, string>>(() => DEFAULT_ACTIVITY_CATEGORY_CONFIG.colors);
+  const [flatCategoryPaths, setFlatCategoryPaths] = useState<string[][]>(() => DEFAULT_ACTIVITY_CATEGORY_CONFIG.flat);
+  const [leafCategoryPaths, setLeafCategoryPaths] = useState<string[][]>(() => DEFAULT_ACTIVITY_CATEGORY_CONFIG.leaf);
   const [manualActivities, setManualActivities] = useState<ManualActivityEntry[]>(readManualActivities);
   const [manualHydrated, setManualHydrated] = useState(false);
   const [rulesStatus, setRulesStatus] = useState<"loading" | "ready" | "error">("loading");
@@ -290,8 +293,12 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
   const categoryRevision = isStatistics ? statisticsSnapshot?.fetchedAt : undefined;
   useEffect(() => {
     let active = true;
-    void window.usageAtlas.getActivityCategoryRules().then(rules => {
-      if (active) setConfiguredCategoryRules(compileConfiguredCategoryRules(rules));
+    void window.usageAtlas.getActivityCategoryRules().then(config => {
+      if (!active) return;
+      setConfiguredCategoryRules(compileConfiguredCategoryRules(config.rules));
+      setConfiguredCategoryColors(config.colors);
+      setFlatCategoryPaths(config.flat);
+      setLeafCategoryPaths(config.leaf);
     }).catch(() => {});
     return () => { active = false; };
   }, []);
@@ -354,8 +361,8 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
   const statistics = useMemo(() => {
     if (!isStatistics || !statisticsSnapshot || !rulesLoaded) return null;
     return buildActivityStatistics(filterEvents(statisticsEvents, device), categoryRules,
-      statisticsPeriod, statisticsHourly, showTitles, statisticsSnapshot, configuredCategoryRules);
-  }, [categoryRules, configuredCategoryRules, device, isStatistics, rulesLoaded, showTitles, statisticsEvents, statisticsHourly, statisticsPeriod, statisticsSnapshot]);
+      statisticsPeriod, statisticsHourly, showTitles, statisticsSnapshot, configuredCategoryRules, configuredCategoryColors);
+  }, [categoryRules, configuredCategoryColors, configuredCategoryRules, device, isStatistics, rulesLoaded, showTitles, statisticsEvents, statisticsHourly, statisticsPeriod, statisticsSnapshot]);
   const peakDay = visibleDays.reduce<DayActivity | null>((peak, day) => !peak || day.combined > peak.combined ? day : peak, null);
   const periodLabel = labelPeriod(period, singleDay, calendarDay);
   const navigatorLabel = timelinePeriod || range === 1 || periodOffset < 0 ? periodLabel : formatPeriodLabel(range);
@@ -527,6 +534,8 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
           {view === "statistics" && <ActivityStatistics stats={statistics} hourly={statisticsHourly}
             allDevices={device === "all"} rulesFailed={rulesStatus === "error"} showTitles={showTitles}
             distinctSubcategoryColors={distinctSubcategoryColors}
+            flatCategories={flatCategoryPaths}
+            leafCategories={leafCategoryPaths}
             onToggleSubcategoryColors={() => updatePreference(SUBCATEGORY_COLORS_KEY, !distinctSubcategoryColors, setDistinctSubcategoryColors)}
             onSelectPeriod={openTimelinePeriod} onReturnToRange={timelinePosition ? returnToTimelineRange : undefined}
             onToggleTitles={() => updatePreference(WINDOW_TITLES_KEY, !showTitles, setShowTitles)}
