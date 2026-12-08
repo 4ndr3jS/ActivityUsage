@@ -17,12 +17,14 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSy
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { readActivityWatchCategories, readActivityWatchData } from "../shared/activitywatch";
-import { parseActivityCategoryConfig } from "../shared/activity-category-rules";
+import { parseActivityCategoryConfig, parseActivityCategoryFlatCategories, parseActivityCategoryLeafCategories } from "../shared/activity-category-rules";
+import { parseManualActivityEntries } from "../shared/manual-activity-entries";
 import defaultCategoryRules from "../../config/activity-category-rules.example.json";
+import { ActivityMirrorService } from "./activity-mirror";
 import { configureAutoUpdates, type DesktopUpdater } from "./updates";
 import { DOWNLOAD_PAGE_URL } from "./update-feed";
 import { windowSizeForWorkArea } from "./window-sizing";
-import type { AppRoute, ManualActivityEntry } from "../shared/desktop-api";
+import type { ActivityMirrorSettings, AppRoute } from "../shared/desktop-api";
 import { IPC } from "../shared/desktop-api";
 
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined;
@@ -40,6 +42,7 @@ if (process.platform === "win32") {
 
 let mainWindow: BrowserWindow | null = null;
 let updater: DesktopUpdater;
+let mirrorService: ActivityMirrorService;
 let installPendingUpdate: (() => void) | null = null;
 
 const allowedExternalHosts = new Set(["usageatlas.com", "github.com"]);
@@ -141,31 +144,6 @@ function assertTrustedSender(event: IpcMainInvokeEvent): void {
   if (!frame || frame !== frame.top || !trustedRendererUrl(frame.url)) throw new Error("Untrusted IPC sender.");
 }
 
-function parseManualActivityEntries(value: unknown): ManualActivityEntry[] {
-  if (!Array.isArray(value) || value.length > 10_000) throw new Error("Invalid manual activity entries.");
-  return value.map(entry => {
-    if (!entry || typeof entry !== "object") throw new Error("Invalid manual activity entry.");
-    const candidate = entry as Partial<ManualActivityEntry>;
-    if (typeof candidate.id !== "string" || !candidate.id || candidate.id.length > 100 ||
-      typeof candidate.activity !== "string" || !candidate.activity.trim() || candidate.activity.length > 100 ||
-      !Array.isArray(candidate.category) || candidate.category.length === 0 || candidate.category.length > 8 ||
-      !candidate.category.every(part => typeof part === "string" && part.trim().length > 0 && part.length <= 60) ||
-      typeof candidate.hours !== "number" || !Number.isFinite(candidate.hours) || candidate.hours <= 0 || candidate.hours > 24 ||
-      typeof candidate.timestamp !== "string" || !Number.isFinite(Date.parse(candidate.timestamp)) ||
-      (candidate.device !== undefined && candidate.device !== "computer" && candidate.device !== "phone")) {
-      throw new Error("Invalid manual activity entry.");
-    }
-    return {
-      id: candidate.id,
-      activity: candidate.activity.trim(),
-      category: [...candidate.category] as string[],
-      hours: candidate.hours,
-      timestamp: candidate.timestamp,
-      ...(candidate.device ? { device: candidate.device } : {})
-    };
-  });
-}
-
 function registerIPC(): void {
   ipcMain.handle(IPC.activityWatchData, (event, range: unknown) => {
     assertTrustedSender(event);
@@ -187,6 +165,58 @@ function registerIPC(): void {
     } catch {
       return parseActivityCategoryConfig(defaultCategoryRules);
     }
+  });
+  ipcMain.handle(IPC.activityCategoryBehaviorsSave, (event, value: unknown) => {
+    assertTrustedSender(event);
+    const candidate = value && typeof value === "object" ? value as Record<string, unknown> : {};
+    const flat = parseActivityCategoryFlatCategories({ flat: candidate.flat });
+    const leaf = parseActivityCategoryLeafCategories({ leaf: candidate.leaf });
+    const filePath = path.join(app.getPath("userData"), "activity-category-rules.json");
+    let current: Record<string, unknown> = {};
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(filePath, "utf8"));
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) current = parsed as Record<string, unknown>;
+    } catch { /* Create the file below. */ }
+    const next = {
+      ...current,
+      version: typeof current.version === "number" ? current.version : 1,
+      rules: Array.isArray(current.rules) ? current.rules : [],
+      colors: current.colors && typeof current.colors === "object" ? current.colors : {},
+      flat,
+      leaf
+    };
+    const tempPath = `${filePath}.${process.pid}.tmp`;
+    mkdirSync(path.dirname(filePath), { recursive: true });
+    writeFileSync(tempPath, `${JSON.stringify(next, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+    renameSync(tempPath, filePath);
+    mirrorService.syncCategoryRules();
+    return parseActivityCategoryConfig(next);
+  });
+  ipcMain.handle(IPC.activityMirrorStatus, event => {
+    assertTrustedSender(event);
+    return mirrorService.status();
+  });
+  ipcMain.handle(IPC.activityMirrorChooseFolder, async event => {
+    assertTrustedSender(event);
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    const options: Electron.OpenDialogOptions = {
+      title: "Choose the phone sync folder",
+      properties: ["openDirectory", "createDirectory"]
+    };
+    const result = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options);
+    if (result.canceled || !result.filePaths[0]) return mirrorService.status();
+    mirrorService.update({ folder: result.filePaths[0], enabled: true });
+    void mirrorService.exportNow();
+    return mirrorService.status();
+  });
+  ipcMain.handle(IPC.activityMirrorSettingsUpdate, (event, patch: unknown) => {
+    assertTrustedSender(event);
+    const candidate = patch && typeof patch === "object" ? patch as Partial<ActivityMirrorSettings> : {};
+    return mirrorService.update(candidate);
+  });
+  ipcMain.handle(IPC.activityMirrorExport, event => {
+    assertTrustedSender(event);
+    return mirrorService.exportNow();
   });
   ipcMain.handle(IPC.manualActivityEntriesLoad, event => {
     assertTrustedSender(event);
@@ -279,8 +309,12 @@ if (squirrelStartup || !app.requestSingleInstanceLock()) {
       },
       onUpdateReady: install => { installPendingUpdate = install; }
     });
+    mirrorService = new ActivityMirrorService(status => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.activityMirrorStatusChanged, status);
+    });
     registerIPC();
     mainWindow = createWindow();
+    app.on("before-quit", () => mirrorService.dispose());
     app.on("activate", () => {
       if (!mainWindow || mainWindow.isDestroyed()) mainWindow = createWindow();
       else { mainWindow.show(); mainWindow.focus(); }

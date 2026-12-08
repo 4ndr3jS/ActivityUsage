@@ -4,6 +4,8 @@ import { IPC } from "../shared/desktop-api";
 
 type ActivityOnlyDesktopAPI = Pick<ActivityUsageDesktopAPI,
   "platform" | "getActivityWatchData" | "getActivityWatchCategories" | "getActivityCategoryRules" |
+  "saveActivityCategoryBehaviors" | "getActivityMirrorStatus" | "chooseActivityMirrorFolder" |
+  "updateActivityMirrorSettings" | "exportActivityMirror" | "onActivityMirrorStatus" |
   "getManualActivityEntries" | "getSyncedManualActivityEntries" | "saveManualActivityEntries" | "saveActivityWatchExport" |
   "getUpdateState" | "checkForUpdates" | "installUpdate" | "onUpdateState"
 >;
@@ -13,6 +15,16 @@ const api: ActivityOnlyDesktopAPI = {
   getActivityWatchData: range => ipcRenderer.invoke(IPC.activityWatchData, range),
   getActivityWatchCategories: () => ipcRenderer.invoke(IPC.activityWatchCategories),
   getActivityCategoryRules: () => ipcRenderer.invoke(IPC.activityCategoryRules),
+  saveActivityCategoryBehaviors: behaviors => ipcRenderer.invoke(IPC.activityCategoryBehaviorsSave, behaviors),
+  getActivityMirrorStatus: () => ipcRenderer.invoke(IPC.activityMirrorStatus),
+  chooseActivityMirrorFolder: () => ipcRenderer.invoke(IPC.activityMirrorChooseFolder),
+  updateActivityMirrorSettings: patch => ipcRenderer.invoke(IPC.activityMirrorSettingsUpdate, patch),
+  exportActivityMirror: () => ipcRenderer.invoke(IPC.activityMirrorExport),
+  onActivityMirrorStatus: listener => {
+    const handler = (_event: Electron.IpcRendererEvent, status: Parameters<typeof listener>[0]) => listener(status);
+    ipcRenderer.on(IPC.activityMirrorStatusChanged, handler);
+    return () => ipcRenderer.removeListener(IPC.activityMirrorStatusChanged, handler);
+  },
   getManualActivityEntries: () => ipcRenderer.invoke(IPC.manualActivityEntriesLoad),
   getSyncedManualActivityEntries: async () => [],
   saveManualActivityEntries: entries => ipcRenderer.invoke(IPC.manualActivityEntriesSave, entries),

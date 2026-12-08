@@ -3,12 +3,17 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { readActivityWatchCategories, readActivityWatchData } from "../apps/desktop/src/shared/activitywatch";
-import type { ActivityMirror } from "../apps/desktop/src/shared/activity-mirror";
+import { createActivityMirror, type ActivityMirror } from "../apps/desktop/src/shared/activity-mirror";
 import type { ManualActivityEntry } from "../apps/desktop/src/shared/desktop-api";
 
 const folder = process.argv[2];
 if (!folder) throw new Error("Pass the path to your private Activity Usage sync folder.");
+const rangeDays = Number(process.argv[3] ?? 0);
+if (!Number.isInteger(rangeDays) || rangeDays < 0 || rangeDays > 3_650) {
+  throw new Error("The optional day limit must be an integer between 0 and 3650.");
+}
 const end = new Date().toISOString();
+const start = rangeDays > 0 ? new Date(Date.parse(end) - rangeDays * 86_400_000).toISOString() : null;
 const appData = process.env.APPDATA ?? join(homedir(), "AppData", "Roaming");
 const manualEntriesPath = join(appData, "Activity Usage", "manual-activity-entries.json");
 async function readManualActivities(): Promise<ManualActivityEntry[]> {
@@ -27,14 +32,14 @@ async function readManualActivities(): Promise<ManualActivityEntry[]> {
   }
 }
 const [snapshot, categories, manualActivities] = await Promise.all([
-  readActivityWatchData({ start: null, end, includeBrowserTabs: true }),
+  readActivityWatchData({ start, end, includeBrowserTabs: true }),
   readActivityWatchCategories(),
   readManualActivities()
 ]);
 if (!snapshot.buckets.length || snapshot.buckets.some(bucket => bucket.error)) {
   throw new Error("ActivityWatch did not return all watchers. The previous copy is still available.");
 }
-const mirror: ActivityMirror = { version: 1, snapshot, categories, manualActivities };
+const mirror: ActivityMirror = createActivityMirror(snapshot, categories, manualActivities, end, rangeDays);
 const directory = resolve(folder);
 const temp = resolve(directory, ".syncthing.activityusage-history.json.gz.tmp");
 await mkdir(directory, { recursive: true });

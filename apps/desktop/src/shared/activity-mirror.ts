@@ -1,15 +1,42 @@
 import { validateRange } from "./activitywatch";
 import type { ActivityWatchCategory, ActivityWatchRange, ActivityWatchSnapshot, ManualActivityEntry } from "./desktop-api";
 
+export function createActivityMirror(
+  snapshot: ActivityWatchSnapshot,
+  categories: ActivityWatchCategory[],
+  manualActivities: ManualActivityEntry[],
+  exportedAt: string,
+  rangeDays: number
+): ActivityMirror {
+  return {
+    version: 1,
+    exportedAt,
+    ...(rangeDays > 0 ? { rangeDays } : {}),
+    snapshot,
+    categories,
+    manualActivities
+  };
+}
+
 export interface ActivityMirror {
   version: 1;
+  /** When the desktop exporter wrote this file. Older mirrors do not have it. */
+  exportedAt?: string;
+  /** 0 or omitted means all history; otherwise only the most recent days. */
+  rangeDays?: number;
   snapshot: ActivityWatchSnapshot;
   categories: ActivityWatchCategory[];
   manualActivities?: ManualActivityEntry[];
 }
 
-export function selectMirrorRange(mirror: ActivityMirror, input: ActivityWatchRange): ActivityWatchSnapshot {
-  return { ...sliceActivitySnapshot(mirror.snapshot, input), source: "desktop-mirror" };
+export function selectMirrorRange(mirror: ActivityMirror, input: ActivityWatchRange, version?: string): ActivityWatchSnapshot {
+  const snapshot = sliceActivitySnapshot(mirror.snapshot, input);
+  return {
+    ...snapshot,
+    source: "desktop-mirror",
+    mirrorExportedAt: mirror.exportedAt ?? mirror.snapshot.mirrorExportedAt ?? mirror.snapshot.fetchedAt,
+    ...(version ? { mirrorVersion: version } : {})
+  };
 }
 
 export function sliceActivitySnapshot(snapshot: ActivityWatchSnapshot, input: ActivityWatchRange): ActivityWatchSnapshot {
