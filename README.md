@@ -71,7 +71,11 @@ On the computer, open **Statistics** and select the category you assigned to PDF
 
 To record Chrome page titles and URLs on Android, open **Settings → Chrome reading → Open accessibility settings** and enable **Activity Usage Chrome reading**. The phone saves those page records to ActivityWatch and syncs them to the computer. Categories are applied by ActivityWatch rules or your local `activity-category-rules.json`; the app has no built-in site list.
 
-For combined history on Android, first arrange for ActivityWatch phone records to be imported on the PC. Run `bun tooling/export-activity-mirror.ts <private-sync-folder>` on the PC after imports, for example every few minutes using the same local import job. Share this separate folder with just the phone in Syncthing, using Send Only on the PC, Receive Only on Android, and no file versioning. The folder contains a compressed copy of your recorded activity, including window titles, browser details and category rules. Keep it outside the repository. In Android Activity Usage, open **Settings → Desktop sync** and choose the received folder. The app reads the most recent copy while offline and shows when the PC last exported it.
+For combined history on Android, first arrange for ActivityWatch phone records to be imported on the PC. In desktop Activity Usage, open **Settings → Desktop mirror**, choose the private sync folder, and enable automatic export. The app writes `activityusage-history.json.gz` every five minutes by default, can limit the mirror to the last 30, 90 or 365 days, and keeps `activity-category-rules.json` in the same folder. The same exporter is available for headless jobs with `bun tooling/export-activity-mirror.ts <private-sync-folder> [days]`.
+
+Share this folder with just the phone in Syncthing, using Send Only on the PC, Receive Only on Android, and no file versioning. The folder contains a compressed copy of your recorded activity, including window titles, browser details and category rules. Keep it outside the repository. In Android Activity Usage, open **Settings → Desktop sync** and choose the received folder. The phone shows the last export age, uses its live ActivityWatch data immediately, and fills in PC data when the mirror arrives.
+
+To control category drill-down, use **Settings → Category drill-down** on the desktop. **Normal** opens children, **Flat** keeps children visible but inert, and **Leaf** ignores children so the category shows apps instead.
 
 ## Credits
 
