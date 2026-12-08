@@ -19,31 +19,117 @@ export interface ActivityUsageAndroid {
 
 const API_PATH = "/activitywatch";
 const LOCAL_READ_GRACE_MS = 1_500;
+const PHONE_NEWER_MS = 30_000;
+const MIRROR_RETRY_MS = 60_000;
 export const ANDROID_CONNECTED_EVENT = "activityusage:android-connected";
+export const ANDROID_MIRROR_EVENT = "activityusage:android-mirror-ready";
 const ANDROID_EXPORT_EVENT = "activityusage:android-export";
 
+type MirrorState = "idle" | "loading" | "ready" | "error";
+
+interface CachedMirror {
+  version: string;
+  mirror: ActivityMirror;
+  loadedAt: string;
+}
+
 export function installAndroidAPI(android: ActivityUsageAndroid): void {
-  let cached: { version: string; mirror: ActivityMirror } | null = null;
-  let pending: Promise<ActivityMirror | null> | null = null;
-  window.addEventListener(ANDROID_CONNECTED_EVENT, () => { cached = null; });
+  let cached: CachedMirror | null = null;
+  let mirrorRequest: Promise<ActivityMirror | null> | null = null;
+  let mirrorState: MirrorState = "idle";
+  let mirrorError: string | null = null;
+  let mirrorRetryAt = 0;
+  let notifiedVersion: string | null = null;
+
+  function resetMirrorState(): void {
+    cached = null;
+    mirrorRequest = null;
+    mirrorState = "idle";
+    mirrorError = null;
+    mirrorRetryAt = 0;
+    notifiedVersion = null;
+  }
+
+  window.addEventListener(ANDROID_CONNECTED_EVENT, resetMirrorState);
+
   async function readMirror(): Promise<ActivityMirror | null> {
     const response = await fetch("/synced-activity", {
       cache: "no-store",
       headers: cached ? { "X-Snapshot-Version": cached.version } : {},
       signal: AbortSignal.timeout(15_000)
     });
-    if (response.status === 204 || !response.ok || !response.body) return cached?.mirror ?? null;
+    if (response.status === 204 || !response.ok || !response.body) {
+      if (!cached) {
+        mirrorState = "idle";
+        mirrorError = null;
+      }
+      return cached?.mirror ?? null;
+    }
     const json = new Response(response.body.pipeThrough(new DecompressionStream("gzip")));
     const mirror = await json.json() as ActivityMirror;
     if (!isValidMirror(mirror)) throw new Error("Desktop history copy has an unsupported format.");
-    cached = { version: response.headers.get("X-Snapshot-Version") ?? "", mirror };
+    const version = response.headers.get("X-Snapshot-Version") ?? "";
+    cached = { version, mirror, loadedAt: new Date().toISOString() };
+    mirrorState = "ready";
+    mirrorError = null;
+    mirrorRetryAt = 0;
+    if (version && version !== notifiedVersion) {
+      notifiedVersion = version;
+      window.dispatchEvent(new CustomEvent(ANDROID_MIRROR_EVENT, { detail: { ok: true, version } }));
+    }
     return mirror;
   }
-  function getMirror(): Promise<ActivityMirror | null> {
+
+  function refreshMirror(): Promise<ActivityMirror | null> {
     if (!android.hasSyncFolder()) return Promise.resolve(null);
-    pending ??= readMirror().catch(() => cached?.mirror ?? null).finally(() => { pending = null; });
-    return pending;
+    if (mirrorRequest) return mirrorRequest;
+    if (!cached && mirrorState === "error" && Date.now() < mirrorRetryAt) {
+      return Promise.resolve(null);
+    }
+    mirrorState = cached ? "ready" : "loading";
+    mirrorRequest = readMirror()
+      .catch((error: unknown) => {
+        mirrorState = "error";
+        mirrorError = error instanceof Error ? error.message : "Desktop history could not be read.";
+        mirrorRetryAt = Date.now() + MIRROR_RETRY_MS;
+        window.dispatchEvent(new CustomEvent(ANDROID_MIRROR_EVENT, { detail: { ok: false, error: mirrorError } }));
+        return cached?.mirror ?? null;
+      })
+      .finally(() => { mirrorRequest = null; });
+    return mirrorRequest;
   }
+
+  async function getMirror(): Promise<ActivityMirror | null> {
+    if (!android.hasSyncFolder()) return null;
+    if (cached) {
+      void refreshMirror();
+      return cached.mirror;
+    }
+    return refreshMirror();
+  }
+
+  function mirrorSnapshot(mirror: ActivityMirror, range: Parameters<typeof selectMirrorRange>[1]): ActivityWatchSnapshot {
+    return {
+      ...selectMirrorRange(mirror, range, cached?.version),
+      mirrorPending: mirrorRequest !== null,
+      ...(mirrorError ? { mirrorError } : {})
+    };
+  }
+
+  function localSnapshot(local: ActivityWatchSnapshot, pending: boolean): ActivityWatchSnapshot {
+    return {
+      ...local,
+      source: "android-local",
+      phoneLive: true,
+      mirrorPending: pending,
+      ...(mirrorError ? { mirrorError } : {})
+    };
+  }
+
+  function currentMirrorPending(): boolean {
+    return mirrorRequest !== null || (!cached && mirrorState === "loading");
+  }
+
   const updates: DesktopUpdateState = { status: "unavailable", currentVersion: "", availableVersion: null, error: null };
   const api: Pick<ActivityUsageDesktopAPI,
     "platform" | "getActivityWatchData" | "getActivityWatchCategories" | "getActivityCategoryRules" | "saveActivityWatchExport" |
@@ -52,23 +138,42 @@ export function installAndroidAPI(android: ActivityUsageAndroid): void {
   > = {
     platform: "android",
     getActivityWatchData: async range => {
-      const mirror = await getMirror();
-      if (!mirror) return { ...await readActivityWatchData(range, API_PATH), source: "android-local" };
-      const mirrored = selectMirrorRange(mirror, range);
-      // The mirror only advances while both devices are online together. The embedded
-      // ActivityWatch server on this phone always has the phone's own latest activity, so use it
-      // whenever it is ahead of the desktop copy instead of waiting for the next file sync.
+      if (!android.hasSyncFolder()) {
+        return { ...await readActivityWatchData(range, API_PATH), source: "android-local", phoneLive: true };
+      }
+
+      // Start the desktop mirror request, but do not make the phone wait for it.
+      const mirrorPromise = refreshMirror();
       const localPromise = readActivityWatchData(range, API_PATH).catch(() => null);
       const local = await Promise.race([
         localPromise,
         new Promise<null>(resolve => window.setTimeout(() => resolve(null), LOCAL_READ_GRACE_MS))
       ]);
-      if (!local || (!local.events.length && !local.tabs.length && !(local.pdfs?.length))) return mirrored;
-      if (local.buckets.some(bucket => bucket.error)) return mirrored;
-      const localLatest = latestTimestamp([...local.events, ...local.tabs, ...(local.pdfs ?? [])]);
-      const mirrorLatest = latestPhoneTimestamp(mirrored);
-      if (localLatest > mirrorLatest + 30_000) return mergeWithLocalPhone(mirrored, local);
-      return mirrored;
+      const pending = currentMirrorPending();
+
+      if (local && hasActivityData(local) && !local.buckets.some(bucket => bucket.error)) {
+        if (cached) {
+          const mirrored = mirrorSnapshot(cached.mirror, range);
+          const localLatest = latestTimestamp([...local.events, ...local.tabs, ...(local.pdfs ?? [])]);
+          const mirrorLatest = latestPhoneTimestamp(mirrored);
+          if (localLatest > mirrorLatest + PHONE_NEWER_MS) {
+            return {
+              ...mergeWithLocalPhone(mirrored, local),
+              mirrorPending: pending,
+              ...(mirrorError ? { mirrorError } : {})
+            };
+          }
+          return mirrored;
+        }
+        return localSnapshot(local, pending);
+      }
+
+      if (cached) return mirrorSnapshot(cached.mirror, range);
+      const mirror = await mirrorPromise;
+      if (mirror) return mirrorSnapshot(mirror, range);
+      const lateLocal = await localPromise;
+      if (lateLocal) return localSnapshot(lateLocal, false);
+      throw new Error(mirrorError ?? "ActivityWatch data is unavailable.");
     },
     getActivityWatchCategories: async () => (await getMirror())?.categories ?? readActivityWatchCategories(API_PATH),
     getActivityCategoryRules: async () => {
@@ -113,6 +218,10 @@ export function installAndroidAPI(android: ActivityUsageAndroid): void {
   Object.defineProperty(window, "usageAtlas", { value: Object.freeze(api) });
 }
 
+function hasActivityData(snapshot: ActivityWatchSnapshot): boolean {
+  return snapshot.events.length > 0 || snapshot.tabs.length > 0 || Boolean(snapshot.pdfs?.length);
+}
+
 function isValidMirror(value: unknown): value is ActivityMirror {
   if (!value || typeof value !== "object") return false;
   const mirror = value as Partial<ActivityMirror>;
@@ -120,6 +229,8 @@ function isValidMirror(value: unknown): value is ActivityMirror {
     !Array.isArray(mirror.snapshot.buckets) || !Array.isArray(mirror.snapshot.tabs) || !Array.isArray(mirror.categories) ||
     (mirror.snapshot.pdfs !== undefined && !Array.isArray(mirror.snapshot.pdfs)) ||
     (mirror.manualActivities !== undefined && !Array.isArray(mirror.manualActivities))) return false;
+  if (mirror.exportedAt !== undefined && (typeof mirror.exportedAt !== "string" || !Number.isFinite(Date.parse(mirror.exportedAt)))) return false;
+  if (mirror.rangeDays !== undefined && (!Number.isInteger(mirror.rangeDays) || mirror.rangeDays < 0)) return false;
   const validRow = (row: unknown): boolean => {
     if (!row || typeof row !== "object") return false;
     const record = row as { timestamp?: unknown; duration?: unknown; bucketId?: unknown; device?: unknown };
@@ -185,6 +296,8 @@ export function mergeWithLocalPhone(mirrored: ActivityWatchSnapshot, local: Acti
       .sort((left, right) => Date.parse(left.timestamp) - Date.parse(right.timestamp)),
     tabs: [...tabs.values()],
     pdfs: [...pdfs.values()],
-    source: "desktop-mirror"
+    source: "desktop-mirror",
+    phoneLive: true,
+    mirrorPending: false
   };
 }

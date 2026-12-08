@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Popover } from "@heroui/react";
 import { sliceActivitySnapshot } from "../../shared/activity-mirror";
-import type { ActivityDevice, ActivityWatchBucket, ActivityWatchCategory, ActivityWatchRange, ActivityWatchRecord, ActivityWatchSnapshot, ManualActivityEntry } from "../../shared/desktop-api";
+import type { ActivityDevice, ActivityMirrorStatus, ActivityWatchBucket, ActivityWatchCategory, ActivityWatchRange, ActivityWatchRecord, ActivityWatchSnapshot, ManualActivityEntry } from "../../shared/desktop-api";
 import { ChevronDownIcon, RefreshIcon, ShareIcon } from "../icons";
 import { Area } from "./dither-kit/area";
 import { AreaChart } from "./dither-kit/area-chart";
@@ -17,7 +17,9 @@ import { YAxis } from "./dither-kit/y-axis";
 import type { DitherColor } from "./dither-kit/palette";
 import { createActivityPeriod } from "../activity-period";
 import { subscribeActivityRefresh } from "../activity-refresh";
+import { ANDROID_MIRROR_EVENT } from "../android-api";
 import { activitySnapshotKey, coveringActivitySnapshot, createActivitySnapshotCache } from "../activity-snapshots";
+import { describeActivitySync } from "../activity-sync-status";
 import { appLabel } from "../app-label";
 import { buildActivityStatistics } from "../activity-statistics";
 import { compileConfiguredCategoryRules } from "../activity-categories";
@@ -60,6 +62,13 @@ interface DayActivity {
   computer: number;
   phone: number;
   combined: number;
+}
+
+interface DeviceHourRow {
+  key: string;
+  label: string;
+  computer: number;
+  phone: number;
 }
 
 interface AppActivity {
@@ -167,9 +176,6 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
     });
   }, [baseSnapshot, timelinePeriod]);
   const previousSnapshot = previousKey ? snapshots.get(previousKey) : undefined;
-  const syncLabel = snapshot?.source === "desktop-mirror"
-    ? `Desktop and phone synced · ${new Date(snapshot.fetchedAt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`
-    : android?.hasSyncFolder() && snapshot ? "Waiting for desktop sync · showing phone activity" : null;
   const activeRequest = requestState?.key === requestKey ? requestState : null;
   const error = activeRequest?.error ?? null;
   const loading = activeRequest?.loading ?? !snapshot;
@@ -228,6 +234,14 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
       void loadData(true).finally(() => { autoRequestRunning.current = false; });
     });
   }, [autoRefresh, calendarDay, loadData]);
+  useEffect(() => {
+    if (!android) return undefined;
+    const refreshMirror = (): void => {
+      if (!document.hidden) void loadData(true);
+    };
+    window.addEventListener(ANDROID_MIRROR_EVENT, refreshMirror);
+    return () => window.removeEventListener(ANDROID_MIRROR_EVENT, refreshMirror);
+  }, [android, loadData]);
 
   const events = snapshot?.events ?? EMPTY_EVENTS;
   const manualSyncRevision = snapshot?.fetchedAt;
@@ -327,6 +341,12 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
   );
   const visibleEvents = useMemo(() => filterEvents(dashboardEvents, device), [dashboardEvents, device]);
   const summary = useMemo(() => summarize(dashboardEvents, device), [dashboardEvents, device]);
+  const allSummary = useMemo(() => summarize(dashboardEvents, "all"), [dashboardEvents]);
+  const syncStatus = useMemo(() => describeActivitySync(snapshot, {
+    android: Boolean(android),
+    hasSyncFolder: android?.hasSyncFolder() ?? false,
+    computerSeconds: allSummary.computer
+  }), [allSummary.computer, android, snapshot]);
   const previousSummary = useMemo(
     () => previousSnapshot && previousPeriod
       ? summarize(withManualActivities(previousSnapshot.events, manualActivities, previousPeriod), device)
@@ -339,11 +359,12 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
     if (device === "phone") return { ...day, computer: 0, combined: day.phone };
     return day;
   }), [days, device]);
-  const needsHours = view === "overview" && range === 1;
+  const needsDeviceHours = view === "overview" && range === 1;
   const needsHourProfile = view === "insights";
   const needsApps = view === "overview" || view === "insights";
   const includeAppTitles = view === "overview" && showTitles;
-  const hours = useMemo(() => needsHours ? buildHours(dashboardEvents, period.start, device) : [], [dashboardEvents, device, period.start, needsHours]);
+  const deviceHours = useMemo(() => needsDeviceHours ? buildDeviceHours(dashboardEvents, period.start, device) : [],
+    [dashboardEvents, device, period.start, needsDeviceHours]);
   const hourProfile = useMemo(() => needsHourProfile ? buildHourProfile(dashboardEvents, device) : [], [dashboardEvents, device, needsHourProfile]);
   const apps = useMemo(() => needsApps ? buildApps(visibleEvents, includeAppTitles) : [], [includeAppTitles, visibleEvents, needsApps]);
   const statisticsHourly = singleDay;
@@ -378,6 +399,12 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
   function updatePreference(key: string, next: boolean, setter: (value: boolean) => void): void {
     setter(next);
     try { window.localStorage.setItem(key, next ? "1" : "0"); } catch { /* Keep the current session usable if storage is disabled. */ }
+  }
+
+  async function saveCategoryBehaviors(flat: string[][], leaf: string[][]): Promise<void> {
+    const config = await window.usageAtlas.saveActivityCategoryBehaviors({ flat, leaf });
+    setFlatCategoryPaths(config.flat);
+    setLeafCategoryPaths(config.leaf);
   }
 
   function addManualActivity(input: { activity: string; category: string[]; hours: number }): { ok: boolean; error?: string } {
@@ -516,20 +543,26 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
           <p className="activity-dashboard__subtitle">{android ? (view === "settings" ? "Make Activity Usage yours." : view === "sources" ? "Your connected activity records." : periodLabel) : view === "history" ? "How your computer and phone activity changes over time."
             : view === "statistics" ? periodLabel : "Your ActivityWatch history, kept on this computer."}</p>
         </div>
-        <div className={`activity-live-pill${error ? " is-offline" : ""}`}><span />{syncLabel ?? (error ? "ActivityWatch unavailable" : snapshot ? "ActivityWatch connected" : "Reading activity…")}</div>
+        <div className={`activity-live-pill${error ? " is-offline" : syncStatus ? ` is-${syncStatus.tone}` : ""}`} title={syncStatus?.detail}>
+          <span />{syncStatus?.label ?? (error ? "ActivityWatch unavailable" : snapshot ? "ActivityWatch connected" : "Reading activity…")}
+        </div>
       </header>}
-      {view === "overview" && syncLabel && <div className="activity-live-pill"><span />{syncLabel}</div>}
+      {view === "overview" && syncStatus && <div className={`activity-live-pill is-${syncStatus.tone}`} title={syncStatus.detail}>
+        <span />{syncStatus.label}{syncStatus.detail && <small>{syncStatus.detail}</small>}
+      </div>}
 
       {error && <div className="activity-error" role="alert"><strong>ActivityWatch data unavailable</strong><span>{error}</span><button type="button" onClick={() => void loadData(true)}>Retry</button>
         {android && <button type="button" onClick={() => android.connectActivityWatch()}>Connect</button>}
       </div>}
       {notice && <div className="activity-notice" role="status"><span>{notice}</span><button type="button" aria-label="Dismiss notification" onClick={() => setNotice(null)}>×</button></div>}
-      {view !== "history" && view !== "statistics" && loading && !snapshot && <div className="activity-loading" role="status"><span className="activity-spinner" />Reading local ActivityWatch history…</div>}
+      {view !== "history" && view !== "statistics" && view !== "settings" && loading && !snapshot && <div className="activity-loading" role="status"><span className="activity-spinner" />Reading local ActivityWatch history…</div>}
       {!loading && !snapshot && !statistics && !error && <div className="activity-empty">No ActivityWatch records are available yet.</div>}
 
       {(snapshot || isStatistics) && view !== "sources" && view !== "settings" && (
         <>
-          {view === "overview" && <OverviewView days={visibleDays} hours={hours} apps={apps} periodLabel={periodLabel} singleDay={range === 1} summary={summary} previous={comparePeriod ? previousSummary : null} peakDay={peakDay} />}
+          {view === "overview" && <OverviewView days={visibleDays} deviceHours={deviceHours} device={device} apps={apps}
+            periodLabel={periodLabel} singleDay={range === 1} summary={summary}
+            previous={comparePeriod ? previousSummary : null} peakDay={peakDay} />}
           {view === "history" && <HistoryView days={visibleDays} periodLabel={periodLabel} summary={summary} previous={comparePeriod ? previousSummary : null} />}
           {view === "statistics" && <ActivityStatistics stats={statistics} hourly={statisticsHourly}
             allDevices={device === "all"} rulesFailed={rulesStatus === "error"} showTitles={showTitles}
@@ -549,9 +582,11 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
       )}
       {view === "sources" && <SourcesView snapshot={snapshot} device={device} />}
       {view === "settings" && <ActivitySettingsView showTitles={showTitles} includeLabels={includeLabels} autoRefresh={autoRefresh}
+        categories={categoryRules} flatCategories={flatCategoryPaths} leafCategories={leafCategoryPaths} snapshot={snapshot}
         onShowTitles={value => updatePreference(WINDOW_TITLES_KEY, value, setShowTitles)}
         onIncludeLabels={value => updatePreference("activityusage.activity.includeLabels", value, setIncludeLabels)}
-        onAutoRefresh={value => updatePreference("activityusage.activity.autoRefresh", value, setAutoRefresh)} />}
+        onAutoRefresh={value => updatePreference("activityusage.activity.autoRefresh", value, setAutoRefresh)}
+        onSaveCategoryBehaviors={saveCategoryBehaviors} />}
     </section>
   );
 }
@@ -569,23 +604,24 @@ function dailyRows(days: DayActivity[], key: "computer" | "phone" | "combined"):
   return days.map(day => ({ key: day.key, label: day.label, seconds: day[key] }));
 }
 
-function OverviewView({ days, hours, apps, periodLabel, singleDay, summary, previous, peakDay }: {
-  days: DayActivity[]; hours: ActivityRow[]; apps: AppActivity[]; periodLabel: string;
+function OverviewView({ days, deviceHours, device, apps, periodLabel, singleDay, summary, previous, peakDay }: {
+  days: DayActivity[]; deviceHours: DeviceHourRow[]; device: DeviceFilter; apps: AppActivity[]; periodLabel: string;
   singleDay: boolean; summary: Summary; previous: Summary | null; peakDay: DayActivity | null;
 }): React.JSX.Element {
+  const phoneOnly = summary.computer === 0 && summary.phone > 0;
   return <>
     <div className="activity-hero-grid">
       <section className="activity-glass-card activity-hero">
         <p className="activity-eyebrow">{singleDay && days[0] ? new Date(`${days[0].key}T12:00:00`).toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" }) : periodLabel}</p>
         <h1>Your device activity</h1>
         <div className="activity-hero-metric"><span>Combined active time</span><strong>{formatDuration(summary.combined)}</strong></div>
-        <p className="activity-hero-context">{previous ? compareDelta(summary.combined, previous.combined) : "Overlapping device time counted once"}</p>
+        <p className="activity-hero-context">{phoneOnly ? "Phone-only activity recorded for this period" : previous ? compareDelta(summary.combined, previous.combined) : "Overlapping device time counted once"}</p>
         <div className="activity-hero-devices"><DeviceIcon /><span>Computer</span><DeviceIcon phone /><span>Phone</span></div>
       </section>
       <DeviceMix summary={summary} />
     </div>
     <div className="activity-metric-grid">
-      <MetricCard title="Computer activity" value={formatDuration(summary.computer)} note="Time recorded from desktop apps" delta={previous ? compareDelta(summary.computer, previous.computer) : null} spark={days.map(day => day.computer)} tone="green" />
+      <MetricCard title="Computer activity" value={formatDuration(summary.computer)} note={summary.computer ? "Time recorded from desktop apps" : "No computer activity recorded"} delta={previous ? compareDelta(summary.computer, previous.computer) : null} spark={days.map(day => day.computer)} tone="green" />
       <MetricCard title="Phone activity" value={formatDuration(summary.phone)} note="Time recorded from phone apps" delta={previous ? compareDelta(summary.phone, previous.phone) : null} spark={days.map(day => day.phone)} tone="purple" />
     </div>
     <div className="activity-metric-grid activity-metric-grid--compact">
@@ -594,7 +630,9 @@ function OverviewView({ days, hours, apps, periodLabel, singleDay, summary, prev
       <MetricCard title="Recorded overlap" value={formatDuration(summary.overlap)} note="Time both devices were active" />
     </div>
     <SectionHeading eyebrow="Selected period" title={singleDay ? "Usage through the day" : "Usage through the period"} detail={periodLabel} />
-    <ChartPanel title={singleDay ? "Hourly activity" : "Combined activity"} subtitle="Combined active time, with overlap counted once" rows={singleDay ? hours : dailyRows(days, "combined")} tone="blue" kind={singleDay ? "bar" : "area"} />
+    {singleDay
+      ? <DeviceChartPanel rows={deviceHours} device={device} summary={summary} />
+      : <ChartPanel title="Combined activity" subtitle="Combined active time, with overlap counted once" rows={dailyRows(days, "combined")} tone="blue" kind="area" />}
     <SectionHeading eyebrow="Applications" title="Where your time went" detail={periodLabel} />
     <AppList apps={apps.slice(0, 8)} title="Most used apps" subtitle="Ranked by recorded app time" />
   </>;
@@ -724,13 +762,19 @@ function SectionHeading({ eyebrow, title, detail }: { eyebrow: string; title: st
   return <div className="activity-section-heading"><div><p className="activity-eyebrow">{eyebrow}</p><h2>{title}</h2></div>{detail && <span>{detail}</span>}</div>;
 }
 
-function ActivitySettingsView({ showTitles, includeLabels, autoRefresh, onShowTitles, onIncludeLabels, onAutoRefresh }: {
+function ActivitySettingsView({ showTitles, includeLabels, autoRefresh, categories, flatCategories, leafCategories, snapshot,
+  onShowTitles, onIncludeLabels, onAutoRefresh, onSaveCategoryBehaviors }: {
   showTitles: boolean;
   includeLabels: boolean;
   autoRefresh: boolean;
+  categories: ActivityWatchCategory[];
+  flatCategories: string[][];
+  leafCategories: string[][];
+  snapshot: ActivityWatchSnapshot | null;
   onShowTitles(value: boolean): void;
   onIncludeLabels(value: boolean): void;
   onAutoRefresh(value: boolean): void;
+  onSaveCategoryBehaviors(flat: string[][], leaf: string[][]): Promise<void>;
 }): React.JSX.Element {
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "System default";
   const android = window.ActivityUsageAndroid;
@@ -770,7 +814,191 @@ function ActivitySettingsView({ showTitles, includeLabels, autoRefresh, onShowTi
         {android.hasSyncFolder() ? "Change sync folder" : "Choose sync folder"}
       </button>
     </section>}
+    {!android && <CategoryBehaviorSettings categories={categories} flatCategories={flatCategories}
+      leafCategories={leafCategories} onSave={onSaveCategoryBehaviors} />}
+    {!android && <MirrorSettings />}
+    {android && <SyncDiagnostics snapshot={snapshot} />}
   </div>;
+}
+
+function CategoryBehaviorSettings({ categories, flatCategories, leafCategories, onSave }: {
+  categories: ActivityWatchCategory[];
+  flatCategories: string[][];
+  leafCategories: string[][];
+  onSave(flat: string[][], leaf: string[][]): Promise<void>;
+}): React.JSX.Element {
+  const [saving, setSaving] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [remoteCategories, setRemoteCategories] = useState<ActivityWatchCategory[]>([]);
+  useEffect(() => {
+    if (categories.length || remoteCategories.length) return undefined;
+    let active = true;
+    void window.usageAtlas.getActivityWatchCategories().then(next => {
+      if (active) setRemoteCategories(next);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [categories.length, remoteCategories.length]);
+  const source = categories.length ? categories : remoteCategories;
+  const roots = useMemo(() => {
+    const byName = new Map<string, string | null>();
+    for (const category of source) {
+      const name = category.path[0];
+      if (name && !byName.has(name)) byName.set(name, category.color);
+    }
+    return [...byName.entries()].sort(([left], [right]) => left.localeCompare(right));
+  }, [source]);
+
+  function modeOf(name: string): "normal" | "flat" | "leaf" {
+    if (leafCategories.some(path => path.length === 1 && path[0] === name)) return "leaf";
+    if (flatCategories.some(path => path.length === 1 && path[0] === name)) return "flat";
+    return "normal";
+  }
+
+  async function setMode(name: string, mode: "normal" | "flat" | "leaf"): Promise<void> {
+    setSaving(name);
+    setError(null);
+    try {
+      const flat = flatCategories.filter(path => !(path.length === 1 && path[0] === name));
+      const leaf = leafCategories.filter(path => !(path.length === 1 && path[0] === name));
+      if (mode === "flat") flat.push([name]);
+      if (mode === "leaf") leaf.push([name]);
+      await onSave(flat, leaf);
+    } catch {
+      setError("The category behavior could not be saved.");
+    } finally {
+      setSaving(null);
+    }
+  }
+
+  return <section className="activity-glass-card activity-privacy-card">
+    <p className="activity-eyebrow">CATEGORIES</p><h2>Category drill-down</h2>
+    <p className="activity-explainer">Normal opens children. Flat keeps children visible but inert. Leaf ignores children and shows apps instead.</p>
+    {roots.length ? <div className="activity-category-behavior-list">
+      {roots.map(([name, color]) => {
+        const mode = modeOf(name);
+        return <div className="activity-category-behavior-row" key={name}>
+          <span className="activity-category-behavior-name">
+            <i style={{ backgroundColor: color ?? "var(--activity-tertiary)" }} />{name}
+          </span>
+          <span className="activity-category-behavior-modes">
+            {(["normal", "flat", "leaf"] as const).map(option => <button
+              key={option}
+              type="button"
+              className={mode === option ? "is-active" : ""}
+              disabled={saving === name}
+              onClick={() => void setMode(name, option)}>
+              {option[0].toUpperCase() + option.slice(1)}
+            </button>)}
+          </span>
+        </div>;
+      })}
+    </div> : <p className="activity-empty">No categories available yet.</p>}
+    {error && <p className="activity-stat-manual__error" role="alert">{error}</p>}
+  </section>;
+}
+
+function MirrorSettings(): React.JSX.Element {
+  const [status, setStatus] = useState<ActivityMirrorStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void window.usageAtlas.getActivityMirrorStatus().then(
+      next => { if (active) setStatus(next); },
+      () => { if (active) setError("Mirror settings could not be loaded."); }
+    );
+    const unsubscribe = window.usageAtlas.onActivityMirrorStatus(next => { if (active) setStatus(next); });
+    return () => { active = false; unsubscribe(); };
+  }, []);
+
+  async function run(action: () => Promise<ActivityMirrorStatus>): Promise<void> {
+    setBusy(true);
+    setError(null);
+    try {
+      setStatus(await action());
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "The action could not be completed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!status) return <section className="activity-glass-card activity-privacy-card">
+    <p className="activity-eyebrow">PHONE SYNC</p><h2>Desktop mirror</h2>
+    <p className="activity-explainer">{error ?? "Loading mirror settings…"}</p>
+  </section>;
+
+  const { settings } = status;
+  return <section className="activity-glass-card activity-privacy-card">
+    <p className="activity-eyebrow">PHONE SYNC</p><h2>Desktop mirror</h2>
+    <p className="activity-explainer">Write a compressed activity snapshot here for the Android app. Syncthing can deliver it to the phone.</p>
+    <div className="activity-timezone-row"><span>Sync folder</span><strong className="activity-mirror-path">{settings.folder ?? "Not selected"}</strong></div>
+    <div className="activity-mirror-actions">
+      <button className="activity-button" type="button" disabled={busy}
+        onClick={() => void run(() => window.usageAtlas.chooseActivityMirrorFolder())}>
+        Choose folder
+      </button>
+      <button className="activity-button" type="button" disabled={busy || !settings.folder}
+        onClick={() => void run(() => window.usageAtlas.exportActivityMirror())}>
+        {status.exporting ? "Exporting…" : "Export now"}
+      </button>
+    </div>
+    <PreferenceToggle checked={settings.enabled} label="Export automatically"
+      note={`Every ${settings.intervalMinutes} minute${settings.intervalMinutes === 1 ? "" : "s"}.`}
+      onChange={enabled => void run(() => window.usageAtlas.updateActivityMirrorSettings({ enabled }))} />
+    <label className="activity-mirror-select"><span>Schedule</span>
+      <select value={settings.intervalMinutes} disabled={busy}
+        onChange={event => void run(() => window.usageAtlas.updateActivityMirrorSettings({ intervalMinutes: Number(event.target.value) }))}>
+        {[1, 5, 15, 30, 60].map(minutes => <option key={minutes} value={minutes}>{minutes} min</option>)}
+      </select>
+    </label>
+    <label className="activity-mirror-select"><span>History</span>
+      <select value={settings.rangeDays} disabled={busy}
+        onChange={event => void run(() => window.usageAtlas.updateActivityMirrorSettings({ rangeDays: Number(event.target.value) }))}>
+        <option value={0}>All history</option>
+        <option value={365}>Last 365 days</option>
+        <option value={90}>Last 90 days</option>
+        <option value={30}>Last 30 days</option>
+      </select>
+    </label>
+    <p className="activity-privacy-note">
+      {status.lastExportError
+        ? `Last export failed: ${status.lastExportError}`
+        : status.lastExportAt
+          ? `Last export ${new Date(status.lastExportAt).toLocaleString()}${status.lastSizeBytes ? ` · ${formatBytes(status.lastSizeBytes)}` : ""}.`
+          : "No export has been written yet."}
+      {status.lastDurationMs !== null && ` Took ${Math.max(1, Math.round(status.lastDurationMs / 1_000))}s.`}
+    </p>
+    {error && <p className="activity-stat-manual__error" role="alert">{error}</p>}
+  </section>;
+}
+
+function SyncDiagnostics({ snapshot }: { snapshot: ActivityWatchSnapshot | null }): React.JSX.Element {
+  const computerEvents = snapshot?.events.filter(event => event.device === "computer").length ?? 0;
+  const phoneEvents = snapshot?.events.filter(event => event.device === "phone").length ?? 0;
+  const phoneLatest = snapshot?.events.filter(event => event.device === "phone")
+    .reduce((latest, event) => Math.max(latest, Date.parse(event.timestamp)), 0) ?? 0;
+  return <section className="activity-glass-card activity-privacy-card">
+    <p className="activity-eyebrow">DIAGNOSTICS</p><h2>Activity sync</h2>
+    <div className="activity-sync-diagnostics">
+      <div><span>Source</span><strong>{snapshot?.source === "desktop-mirror" ? "Desktop mirror + phone" : snapshot?.source === "android-local" ? "Phone only" : "Waiting for activity"}</strong></div>
+      <div><span>PC mirror</span><strong>{snapshot?.mirrorExportedAt ? new Date(snapshot.mirrorExportedAt).toLocaleString() : "Not available"}</strong></div>
+      <div><span>Mirror version</span><strong>{snapshot?.mirrorVersion || "—"}</strong></div>
+      <div><span>PC events in range</span><strong>{computerEvents.toLocaleString()}</strong></div>
+      <div><span>Phone events in range</span><strong>{phoneEvents.toLocaleString()}</strong></div>
+      <div><span>Latest phone event</span><strong>{phoneLatest ? new Date(phoneLatest).toLocaleString() : "—"}</strong></div>
+      <div><span>Phone live</span><strong>{snapshot?.phoneLive ? "Yes" : "Mirror copy"}</strong></div>
+      <div><span>Last fetch</span><strong>{snapshot ? new Date(snapshot.fetchedAt).toLocaleString() : "—"}</strong></div>
+    </div>
+    {snapshot?.mirrorError && <p className="activity-stat-manual__error" role="alert">{snapshot.mirrorError}</p>}
+  </section>;
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes >= 1_048_576) return `${(bytes / 1_048_576).toFixed(1)} MB`;
+  if (bytes >= 1_024) return `${Math.round(bytes / 1_024)} KB`;
+  return `${bytes} B`;
 }
 
 function MetricCard({ title, value, note, delta, spark, tone = "green" }: { title: string; value: string; note: string; delta?: string | null; spark?: number[]; tone?: DitherColor }): React.JSX.Element {
@@ -795,6 +1023,50 @@ function ChartPanel({ title, subtitle, rows, tone, kind = "area" }: {
       </Chart> : <div className="activity-chart-empty"><span>No recorded activity</span><small>No intervals for this device in the selected period.</small></div>}
     </div>
     {total > 0 && <details className="activity-chart-values"><summary>View chart values</summary><div><table><thead><tr><th>Period</th><th>Active time</th></tr></thead><tbody>{rows.map(row => <tr key={row.key}><td>{row.label}</td><td>{formatDuration(row.seconds)}</td></tr>)}</tbody></table></div></details>}
+  </section>;
+}
+
+function DeviceChartPanel({ rows, device, summary }: {
+  rows: DeviceHourRow[]; device: DeviceFilter; summary: Summary;
+}): React.JSX.Element {
+  const showComputer = device !== "phone";
+  const showPhone = device !== "computer";
+  const total = device === "computer" ? summary.computer : device === "phone" ? summary.phone : summary.computer + summary.phone;
+  const config = {
+    computer: { color: "green" as const, label: "Computer" },
+    phone: { color: "purple" as const, label: "Phone" }
+  };
+  const title = device === "computer" ? "Computer activity by hour"
+    : device === "phone" ? "Phone activity by hour" : "Activity by hour and device";
+  return <section className="activity-glass-card activity-chart-panel">
+    <div className="activity-chart-panel__header">
+      <div><h3>{title}</h3><p>Device time stacked; overlap is counted once in Combined active time</p></div>
+      <strong>{formatDuration(total)}</strong>
+    </div>
+    <div className="activity-device-chart-legend" aria-hidden="true">
+      {showComputer && <span><i className="is-computer" />Computer</span>}
+      {showPhone && <span><i className="is-phone" />Phone</span>}
+    </div>
+    <div className="activity-chart-plot" role="group" aria-label={`${title}, ${formatDuration(total)} tracked device time`}>
+      {total > 0 ? <BarChart data={rows} config={config} stackType="stacked" animate={false}
+        margins={{ top: 16, right: 24, bottom: 30, left: 44 }}>
+        <Grid /><XAxis dataKey="label" maxTicks={8} minTickSpacing={70} /><YAxis tickFormatter={formatDuration} />
+        {showComputer && <Bar dataKey="computer" variant="solid" />}
+        {showPhone && <Bar dataKey="phone" variant="solid" />}
+        <Tooltip labelKey="label" valueFormatter={formatDuration} variant="frosted-glass" hideZeroValues />
+      </BarChart> : <div className="activity-chart-empty"><span>No recorded activity</span><small>No intervals for this device in the selected period.</small></div>}
+    </div>
+    {total > 0 && <details className="activity-chart-values">
+      <summary>View chart values</summary>
+      <div><table>
+        <thead><tr><th>Hour</th><th>Computer</th><th>Phone</th></tr></thead>
+        <tbody>{rows.map(row => <tr key={row.key}>
+          <td>{row.label}</td>
+          <td>{showComputer ? formatDuration(row.computer) : "—"}</td>
+          <td>{showPhone ? formatDuration(row.phone) : "—"}</td>
+        </tr>)}</tbody>
+      </table></div>
+    </details>}
   </section>;
 }
 
@@ -915,17 +1187,21 @@ function distributeIntervals(intervals: Interval[], ranges: Array<{ start: Date;
   }
 }
 
-function buildHours(events: ActivityWatchRecord[], dayStart: Date, device: DeviceFilter): Array<{ key: string; label: string; seconds: number }> {
-  const intervals = recordIntervals(filterEvents(events, device));
+function buildDeviceHours(events: ActivityWatchRecord[], dayStart: Date, device: DeviceFilter): DeviceHourRow[] {
+  const computer = mergeIntervals(recordIntervals(events, "computer"));
+  const phone = mergeIntervals(recordIntervals(events, "phone"));
   return Array.from({ length: 24 }, (_, hour) => {
     const start = new Date(dayStart);
     start.setHours(hour, 0, 0, 0);
     const end = new Date(dayStart);
     end.setHours(hour + 1, 0, 0, 0);
+    const startTime = start.getTime();
+    const endTime = end.getTime();
     return {
       key: `${todayDay(dayStart)}-${hour}`,
       label: start.toLocaleTimeString([], { hour: "numeric" }),
-      seconds: intervalSeconds(mergeIntervals(clipIntervals(intervals, start.getTime(), end.getTime())))
+      computer: device === "phone" ? 0 : intervalSeconds(mergeIntervals(clipIntervals(computer, startTime, endTime))),
+      phone: device === "computer" ? 0 : intervalSeconds(mergeIntervals(clipIntervals(phone, startTime, endTime)))
     };
   });
 }

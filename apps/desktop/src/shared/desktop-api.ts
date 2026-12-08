@@ -57,10 +57,38 @@ export interface ActivityWatchSnapshot {
   connected: true;
   source?: "desktop-mirror" | "android-local";
   fetchedAt: string;
+  /** When the desktop mirror was exported. Legacy mirrors fall back to fetchedAt. */
+  mirrorExportedAt?: string;
+  /** File version token from the Android sync folder. */
+  mirrorVersion?: string;
+  /** A mirror refresh is still in flight behind the phone-first snapshot. */
+  mirrorPending?: boolean;
+  /** The last mirror refresh failed; cached phone data may still be shown. */
+  mirrorError?: string;
+  /** Live phone ActivityWatch data is included in this snapshot. */
+  phoneLive?: boolean;
   buckets: ActivityWatchBucket[];
   events: ActivityWatchRecord[];
   tabs: ActivityWatchTab[];
   pdfs?: ActivityWatchPdf[];
+}
+
+/** Settings for the desktop-to-phone activity mirror written by the desktop app. */
+export interface ActivityMirrorSettings {
+  folder: string | null;
+  enabled: boolean;
+  intervalMinutes: number;
+  /** 0 keeps all history; a positive value limits the mirror to recent days. */
+  rangeDays: number;
+}
+
+export interface ActivityMirrorStatus {
+  settings: ActivityMirrorSettings;
+  exporting: boolean;
+  lastExportAt: string | null;
+  lastExportError: string | null;
+  lastSizeBytes: number | null;
+  lastDurationMs: number | null;
 }
 
 export interface ActivityWatchCategory {
@@ -222,6 +250,12 @@ export interface ActivityUsageDesktopAPI {
   getActivityWatchData(range: ActivityWatchRange): Promise<ActivityWatchSnapshot>;
   getActivityWatchCategories(): Promise<ActivityWatchCategory[]>;
   getActivityCategoryRules(): Promise<ActivityCategoryConfig>;
+  saveActivityCategoryBehaviors(behaviors: { flat: string[][]; leaf: string[][] }): Promise<ActivityCategoryConfig>;
+  getActivityMirrorStatus(): Promise<ActivityMirrorStatus>;
+  chooseActivityMirrorFolder(): Promise<ActivityMirrorStatus>;
+  updateActivityMirrorSettings(patch: Partial<ActivityMirrorSettings>): Promise<ActivityMirrorStatus>;
+  exportActivityMirror(): Promise<ActivityMirrorStatus>;
+  onActivityMirrorStatus(listener: (status: ActivityMirrorStatus) => void): () => void;
   getManualActivityEntries(): Promise<ManualActivityEntry[]>;
   getSyncedManualActivityEntries(): Promise<ManualActivityEntry[]>;
   saveManualActivityEntries(entries: ManualActivityEntry[]): Promise<void>;
@@ -258,6 +292,12 @@ export const IPC = {
   activityWatchData: "activitywatch:data",
   activityWatchCategories: "activitywatch:categories",
   activityCategoryRules: "activity:category-rules",
+  activityCategoryBehaviorsSave: "activity:category-behaviors-save",
+  activityMirrorStatus: "activity:mirror-status",
+  activityMirrorChooseFolder: "activity:mirror-choose-folder",
+  activityMirrorSettingsUpdate: "activity:mirror-settings-update",
+  activityMirrorExport: "activity:mirror-export",
+  activityMirrorStatusChanged: "activity:mirror-status-changed",
   manualActivityEntriesLoad: "activity:manual-entries-load",
   manualActivityEntriesSave: "activity:manual-entries-save",
   saveActivityWatchExport: "activitywatch:export",
