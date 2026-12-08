@@ -40,6 +40,59 @@ Rules are checked from top to bottom. The first match wins.
 Put more specific rules above broader ones. An empty `rules` array leaves all
 categories to ActivityWatch.
 
+## Colors
+
+Add an optional `colors` object to override ActivityWatch category colors
+locally. Keys are category paths; nested categories use `Parent > Child`.
+
+```json
+{
+  "rules": [],
+  "colors": {
+    "Reading": "#358FF3",
+    "Video, Social & Communication": "#F04646",
+    "Games > Sample Game": "#F04646"
+  }
+}
+```
+
+Local colors win at every level. Without an override, subcategory colors
+follow usage rank: the four most-used subcategories are red, blue, green, and
+yellow, in that order, and later ones use other distinct colors. Top-level
+categories keep their ActivityWatch colors unless overridden here.
+
+## Flat categories
+
+Add a `flat` array when a category's children should stay visible but not be
+drilled into. Children remain in the share legend and tree, but clicking them
+does nothing.
+
+```json
+{
+  "rules": [],
+  "flat": ["Example", "Example > Child"]
+}
+```
+
+Entries can be strings using `Parent > Child` or arrays such as
+`["Example", "Child"]`.
+
+## Leaf categories
+
+Add a `leaf` array when a category's children should be ignored entirely. The
+category behaves as a leaf, so its Category share panel lists the actual apps
+instead of subcategories.
+
+```json
+{
+  "rules": [],
+  "leaf": ["Example"]
+}
+```
+
+`flat` keeps children visible but inert. `leaf` hides them from the tree and
+share legend and switches the category to the app breakdown.
+
 For example, this rule assigns any PDF filename or title to a generic
 `Documents` category:
 

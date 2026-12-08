@@ -26,6 +26,9 @@ auth.json
 *.db
 *.jsonl
 
+# Coding-agent project notes stay local, never in the public repository.
+PROJECT_STATE.md
+
 # User-local activity data, personal taxonomy, and ActivityWatch exports.
 .local/
 **/activity-category-rules.json
