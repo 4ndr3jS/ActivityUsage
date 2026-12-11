@@ -2,6 +2,7 @@ import type { ActivityWatchCategory, ActivityWatchRecord, ActivityWatchSnapshot,
 import { classifyActivity, compileActivityCategories, type CompiledActivityCategoryRule } from "./activity-categories";
 import { appLabel } from "./app-label";
 import { browserOf, createBrowserTabMatcher, splitActivitySpan } from "./browser-activity";
+import { titleGroupLabel } from "./activity-title-groups";
 import { indexPhonePdfs } from "./pdf-reading";
 import { PALETTE, type Rgb } from "./components/dither-kit/palette";
 
@@ -72,7 +73,8 @@ export function buildActivityStatistics(
   showTitles: boolean,
   context?: Pick<ActivityWatchSnapshot, "buckets" | "tabs" | "pdfs">,
   configuredRules: CompiledActivityCategoryRule[] = [],
-  colorOverrides: Record<string, string> = {}
+  colorOverrides: Record<string, string> = {},
+  titleCategories: readonly string[][] = []
 ): ActivityStatistics {
   const { rules, unsupported } = compileActivityCategories(categories);
   const categoryPaths = new Map(categories.map(category => [
@@ -103,7 +105,30 @@ export function buildActivityStatistics(
   const classified = new Map<string, ReturnType<typeof classifyActivity>>();
   const matchTabs = context?.tabs.length ? createBrowserTabMatcher(events, context.tabs, context.buckets) : undefined;
   const matchPdfs = indexPhonePdfs(context?.pdfs ?? []);
+  const titleLabels = new Map<string, string>();
   let total = 0;
+
+  function titleCategoryFor(path: string[]): string[] | undefined {
+    let match: string[] | undefined;
+    for (const category of titleCategories) {
+      if (category.length > path.length || (match && category.length <= match.length)) continue;
+      if (category.every((part, index) => part.toLowerCase() === path[index].toLowerCase())) match = category;
+    }
+    return match;
+  }
+
+  function applyTitleCategory(path: string[], title: string | null, tab: ActivityWatchTab | undefined): string[] {
+    const category = titleCategoryFor(path);
+    if (!category) return path;
+    const label = titleGroupLabel(title || tab?.title);
+    if (!label) return path;
+    const prefix = path.slice(0, category.length);
+    const key = `${JSON.stringify(prefix)}\u0000${normalizeTitleKey(label)}`;
+    const canonical = titleLabels.get(key);
+    if (canonical) return [...prefix, canonical];
+    titleLabels.set(key, label);
+    return [...prefix, label];
+  }
 
   function getCategory(path: string[]): CategoryTotal {
     const id = JSON.stringify(path);
@@ -135,9 +160,10 @@ export function buildActivityStatistics(
     const matchKey = JSON.stringify([event.device, event.app, event.title, event.manualCategory, tab?.site, tab?.page, tab?.title, tab?.pdfFilename, filename]);
     let classification = classified.get(matchKey);
     if (!classification) {
-      classification = event.manualCategory?.length
+      const base = event.manualCategory?.length
         ? { app: rawApp, path: resolveManualCategory(event.manualCategory, rawApp) }
         : classifyActivity({ event, app: rawApp, title, browser, tab, filename }, rules, configuredRules);
+      classification = { app: base.app, path: applyTitleCategory(base.path, title, tab) };
       classified.set(matchKey, classification);
     }
     const { app, path } = classification;
@@ -217,6 +243,12 @@ export function buildActivityStatistics(
     ranks: [...ranks.values()],
     unsupportedRules: unsupported
   };
+}
+
+function normalizeTitleKey(title: string): string {
+  return title.normalize("NFC").toLocaleLowerCase()
+    .replace(/[’‘]/g, "'").replace(/[“”]/g, "\"")
+    .replace(/\s+/g, " ").trim();
 }
 
 function windowTitleLabel(title: string, app: string): string {

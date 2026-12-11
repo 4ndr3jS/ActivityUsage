@@ -4,7 +4,8 @@ import {
   parseActivityCategoryColors,
   parseActivityCategoryFlatCategories,
   parseActivityCategoryLeafCategories,
-  parseActivityCategoryRules
+  parseActivityCategoryRules,
+  parseActivityCategoryTitleCategories
 } from "./activity-category-rules";
 
 it("reads the rules object or a bare rule array", () => {
@@ -33,16 +34,19 @@ it("reads safe category color overrides", () => {
   });
 });
 
-it("reads flat and leaf categories from strings and arrays", () => {
+it("reads flat, leaf and title categories from strings and arrays", () => {
   const malformed = ["Example > Child", ["Example", "Other"], "Example > Child", [], ["Deep"], ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"]];
   expect(parseActivityCategoryFlatCategories({ flat: malformed }))
     .toEqual([["Example", "Child"], ["Example", "Other"], ["Deep"]]);
   expect(parseActivityCategoryLeafCategories({ leaf: malformed }))
     .toEqual([["Example", "Child"], ["Example", "Other"], ["Deep"]]);
-  expect(parseActivityCategoryConfig({ rules: [], flat: ["Example"], leaf: ["Example > Child"] })).toMatchObject({
+  expect(parseActivityCategoryTitleCategories({ titles: malformed }))
+    .toEqual([["Example", "Child"], ["Example", "Other"], ["Deep"]]);
+  expect(parseActivityCategoryConfig({ rules: [], flat: ["Example"], leaf: ["Example > Child"], titles: ["Shows"] })).toMatchObject({
     rules: [],
     flat: [["Example"]],
-    leaf: [["Example", "Child"]]
+    leaf: [["Example", "Child"]],
+    titles: [["Shows"]]
   });
 });
 

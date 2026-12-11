@@ -102,6 +102,7 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
   const [configuredCategoryColors, setConfiguredCategoryColors] = useState<Record<string, string>>(() => DEFAULT_ACTIVITY_CATEGORY_CONFIG.colors);
   const [flatCategoryPaths, setFlatCategoryPaths] = useState<string[][]>(() => DEFAULT_ACTIVITY_CATEGORY_CONFIG.flat);
   const [leafCategoryPaths, setLeafCategoryPaths] = useState<string[][]>(() => DEFAULT_ACTIVITY_CATEGORY_CONFIG.leaf);
+  const [titleCategoryPaths, setTitleCategoryPaths] = useState<string[][]>(() => DEFAULT_ACTIVITY_CATEGORY_CONFIG.titles);
   const [manualActivities, setManualActivities] = useState<ManualActivityEntry[]>(readManualActivities);
   const [manualHydrated, setManualHydrated] = useState(false);
   const [rulesStatus, setRulesStatus] = useState<"loading" | "ready" | "error">("loading");
@@ -313,6 +314,7 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
       setConfiguredCategoryColors(config.colors);
       setFlatCategoryPaths(config.flat);
       setLeafCategoryPaths(config.leaf);
+      setTitleCategoryPaths(config.titles);
     }).catch(() => {});
     return () => { active = false; };
   }, []);
@@ -382,8 +384,8 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
   const statistics = useMemo(() => {
     if (!isStatistics || !statisticsSnapshot || !rulesLoaded) return null;
     return buildActivityStatistics(filterEvents(statisticsEvents, device), categoryRules,
-      statisticsPeriod, statisticsHourly, showTitles, statisticsSnapshot, configuredCategoryRules, configuredCategoryColors);
-  }, [categoryRules, configuredCategoryColors, configuredCategoryRules, device, isStatistics, rulesLoaded, showTitles, statisticsEvents, statisticsHourly, statisticsPeriod, statisticsSnapshot]);
+      statisticsPeriod, statisticsHourly, showTitles, statisticsSnapshot, configuredCategoryRules, configuredCategoryColors, titleCategoryPaths);
+  }, [categoryRules, configuredCategoryColors, configuredCategoryRules, device, isStatistics, rulesLoaded, showTitles, statisticsEvents, statisticsHourly, statisticsPeriod, statisticsSnapshot, titleCategoryPaths]);
   const peakDay = visibleDays.reduce<DayActivity | null>((peak, day) => !peak || day.combined > peak.combined ? day : peak, null);
   const periodLabel = labelPeriod(period, singleDay, calendarDay);
   const navigatorLabel = timelinePeriod || range === 1 || periodOffset < 0 ? periodLabel : formatPeriodLabel(range);
@@ -405,6 +407,7 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
     const config = await window.usageAtlas.saveActivityCategoryBehaviors({ flat, leaf });
     setFlatCategoryPaths(config.flat);
     setLeafCategoryPaths(config.leaf);
+    setTitleCategoryPaths(config.titles);
   }
 
   function addManualActivity(input: { activity: string; category: string[]; hours: number }): { ok: boolean; error?: string } {

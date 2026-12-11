@@ -252,3 +252,31 @@ it("combines technical title variants without removing meaningful title details"
     { label: "Shader Programming (OpenGL)", app: "Browser", seconds: 60 },
   ]);
 });
+
+it("replaces a title category's site groups with the recorded show names", () => {
+  const categories: ActivityWatchCategory[] = [
+    { path: ["Shows"], color: null, rule: null },
+    { path: ["Shows", "Sample sites"], color: null, rule: { pattern: "ani\\.pm|SampleTV|DemoFlix", ignoreCase: true, fields: ["title"], priority: 10 } },
+    { path: ["Shows", "Reference pages"], color: null, rule: { pattern: "ExampleList", ignoreCase: true, fields: ["title"], priority: 20 } }
+  ];
+  const stats = buildActivityStatistics([
+    event(0, 120, "Brave", "Example Show Season 2 · example.tv"),
+    event(2, 60, "Brave", "Example Show Season 2 - Episode 2 | SampleTV"),
+    event(3, 30, "Brave", "Sample Show Season 2 · DemoFlix"),
+    event(4, 10, "Brave", "ExampleList.net")
+  ], categories, period, false, false, undefined, [], {}, [["shows"]]);
+  const shows = stats.categoriesById.get('["Shows"]')!;
+  const examplebook = stats.categoriesById.get('["Shows","Example Show Season 2"]')!;
+
+  expect(shows.seconds).toBe(220);
+  expect(shows.children.map(child => [child.path.at(-1), child.seconds])).toEqual([
+    ["Example Show Season 2", 180],
+    ["Sample Show Season 2", 30],
+    ["Reference pages", 10]
+  ]);
+  expect(stats.categoriesById.get('["Shows","Sample sites"]')).toBeUndefined();
+  expect(rankActivity(stats, [examplebook])).toEqual({
+    apps: [{ label: "Brave", seconds: 180 }],
+    titles: []
+  });
+});

@@ -119,6 +119,8 @@ export interface ActivityCategoryConfig {
   flat: string[][];
   /** Category paths whose children should be ignored so the category shows apps instead. */
   leaf: string[][];
+  /** Category paths that are grouped by the recorded window or tab title instead of their children. */
+  titles: string[][];
 }
 
 export interface ManualActivityEntry {

@@ -44,7 +44,7 @@ export function parseActivityCategoryRules(value: unknown): ActivityCategoryRule
   return rules;
 }
 
-function parseCategoryPathList(value: unknown, key: "flat" | "leaf"): string[][] {
+function parseCategoryPathList(value: unknown, key: "flat" | "leaf" | "titles"): string[][] {
   if (!isRecord(value) || !Array.isArray(value[key])) return [];
   const paths: string[][] = [];
   const seen = new Set<string>();
@@ -74,6 +74,11 @@ export function parseActivityCategoryLeafCategories(value: unknown): string[][] 
   return parseCategoryPathList(value, "leaf");
 }
 
+/** User-local title categories: their children are replaced with recorded window or tab titles. */
+export function parseActivityCategoryTitleCategories(value: unknown): string[][] {
+  return parseCategoryPathList(value, "titles");
+}
+
 /** User-local color overrides keyed by category path, e.g. "Games > Sample Game". */
 export function parseActivityCategoryColors(value: unknown): Record<string, string> {
   if (!isRecord(value) || !isRecord(value.colors)) return {};
@@ -95,6 +100,7 @@ export function parseActivityCategoryConfig(value: unknown): ActivityCategoryCon
     rules: parseActivityCategoryRules(value),
     colors: parseActivityCategoryColors(value),
     flat: parseActivityCategoryFlatCategories(value),
-    leaf: parseActivityCategoryLeafCategories(value)
+    leaf: parseActivityCategoryLeafCategories(value),
+    titles: parseActivityCategoryTitleCategories(value)
   };
 }
