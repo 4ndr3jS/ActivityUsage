@@ -93,6 +93,25 @@ instead of subcategories.
 `flat` keeps children visible but inert. `leaf` hides them from the tree and
 share legend and switches the category to the app breakdown.
 
+## Title categories
+
+Add a `titles` array when a category should be split by the actual window or
+tab title instead of its ActivityWatch children. This is useful when a rule
+groups many shows, videos, or documents under one child category. The category
+share, timeline, tree, and filter then list the cleaned titles as children.
+
+```json
+{
+  "rules": [],
+  "titles": ["Shows"]
+}
+```
+
+Entries can use strings such as `Parent > Child` or arrays such as
+`["Video", "Example Video"]`. Site names, episode numbers, browser suffixes, and
+common page-title decorations are removed when the label is built. Titles that
+only identify a site or landing page stay in their original child category.
+
 For example, this rule assigns any PDF filename or title to a generic
 `Documents` category:
 
