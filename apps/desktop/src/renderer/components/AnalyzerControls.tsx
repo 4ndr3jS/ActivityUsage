@@ -1,6 +1,12 @@
 import type { DashboardProvider } from "@activityusage/contracts";
 import { Button, Label, ListBox, Popover, Select, Tooltip } from "@heroui/react";
 import { useState } from "react";
+import {
+  customRangeDayCount,
+  isCalendarDay,
+  validateCustomDateRange,
+  type CustomDateRange
+} from "../activity-period";
 import { formatPeriodLabel, shiftDay, todayDay, type AnalyticsRange, type ProviderScope } from "../personal-analytics";
 import {
   CalendarRangeIcon,
@@ -21,6 +27,7 @@ interface TimeNavigatorProps {
   mode: "day" | "range";
   selectedDay: string;
   selectedRange?: AnalyticsRange;
+  selectedCustomRange?: CustomDateRange;
   canMoveBack?: boolean;
   canMoveForward: boolean;
   today?: string;
@@ -28,6 +35,7 @@ interface TimeNavigatorProps {
   onMoveForward(): void;
   onSelectDay(day: string): void;
   onSelectRange(range: AnalyticsRange): void;
+  onSelectCustomRange?(range: CustomDateRange): void;
 }
 
 const ranges: AnalyticsRange[] = [7, 30, 90, "all"];
@@ -38,17 +46,43 @@ export function TimeNavigator({
   mode,
   selectedDay,
   selectedRange,
+  selectedCustomRange,
   canMoveBack = true,
   canMoveForward,
   today = todayDay(),
   onMoveBack,
   onMoveForward,
   onSelectDay,
-  onSelectRange
+  onSelectRange,
+  onSelectCustomRange
 }: TimeNavigatorProps): React.JSX.Element {
   const [isOpen, setOpen] = useState(false);
   const closeMenu = (): void => setOpen(false);
   const yesterday = shiftDay(today, -1);
+  const defaultCustomEnd = selectedDay <= today ? selectedDay : today;
+  const defaultCustomStart = shiftDay(defaultCustomEnd, -6);
+  const [customStart, setCustomStart] = useState(defaultCustomStart);
+  const [customEnd, setCustomEnd] = useState(defaultCustomEnd);
+
+  function handleOpenChange(open: boolean): void {
+    setOpen(open);
+    if (open) {
+      setCustomStart(selectedCustomRange?.startDay ?? defaultCustomStart);
+      setCustomEnd(selectedCustomRange?.endDay ?? defaultCustomEnd);
+    }
+  }
+
+  const customRange = { startDay: customStart, endDay: customEnd };
+  const customError = validateCustomDateRange(customRange, today);
+  const customDayCount = customError || !isCalendarDay(customStart) || !isCalendarDay(customEnd)
+    ? null
+    : customRangeDayCount(customRange);
+  const customSelected = Boolean(selectedCustomRange);
+  function applyCustomRange(): void {
+    if (!onSelectCustomRange || customError) return;
+    onSelectCustomRange(customRange);
+    closeMenu();
+  }
 
   return (
     <div aria-label="Time period" className="atlas-toolbar-cluster" role="group">
@@ -58,7 +92,7 @@ export function TimeNavigator({
         </Button>
         <Tooltip.Content>{mode === "day" ? "Previous day" : "Previous period"}</Tooltip.Content>
       </Tooltip>
-      <Popover isOpen={isOpen} onOpenChange={setOpen}>
+      <Popover isOpen={isOpen} onOpenChange={handleOpenChange}>
         <Button className="atlas-period-trigger justify-between" variant="secondary">
           <span className="truncate">{label}</span>
           <ChevronDownIcon className="size-4 text-muted" />
@@ -111,12 +145,12 @@ export function TimeNavigator({
               <p className="text-sm font-medium">Choose a range</p>
               {ranges.map((range) => (
                 <Button
-                  aria-pressed={mode === "range" && selectedRange === range}
+                  aria-pressed={mode === "range" && selectedRange === range && !customSelected}
                   className="atlas-time-option atlas-time-option--range"
                   fullWidth
                   key={range}
                   onPress={() => { onSelectRange(range); closeMenu(); }}
-                  variant={mode === "range" && selectedRange === range ? "secondary" : "ghost"}
+                  variant={mode === "range" && selectedRange === range && !customSelected ? "secondary" : "ghost"}
                 >
                   {range === "all"
                     ? <TrendsIcon className="atlas-time-option__icon" />
@@ -125,10 +159,54 @@ export function TimeNavigator({
                     <span>{formatPeriodLabel(range)}</span>
                     <span className="text-xs font-normal text-muted">{range === "all" ? "Full collected history" : "View trends"}</span>
                   </span>
-                  {mode === "range" && selectedRange === range ? <CheckIcon className="atlas-time-option__check" /> : null}
+                  {mode === "range" && selectedRange === range && !customSelected ? <CheckIcon className="atlas-time-option__check" /> : null}
                 </Button>
               ))}
             </div>
+            {onSelectCustomRange && <div className="atlas-time-menu-section atlas-time-custom-section">
+              <div className="atlas-time-custom-heading">
+                <p className="text-sm font-medium">Custom range</p>
+                {customSelected && <CheckIcon className="atlas-time-option__check" />}
+              </div>
+              <div className="atlas-time-custom-fields">
+                <div className="atlas-time-date-field">
+                  <Label htmlFor="usage-range-start">Start date</Label>
+                  <input
+                    className="atlas-time-date"
+                    id="usage-range-start"
+                    max={today}
+                    onChange={(event) => setCustomStart(event.currentTarget.value)}
+                    onKeyDown={(event) => { if (event.key === "Enter") applyCustomRange(); }}
+                    type="date"
+                    value={customStart}
+                  />
+                </div>
+                <div className="atlas-time-date-field">
+                  <Label htmlFor="usage-range-end">End date</Label>
+                  <input
+                    className="atlas-time-date"
+                    id="usage-range-end"
+                    max={today}
+                    onChange={(event) => setCustomEnd(event.currentTarget.value)}
+                    onKeyDown={(event) => { if (event.key === "Enter") applyCustomRange(); }}
+                    type="date"
+                    value={customEnd}
+                  />
+                </div>
+              </div>
+              {customError
+                ? <p className="atlas-time-custom-error" role="alert">{customError}</p>
+                : <p className="atlas-time-custom-summary">{customDayCount} {customDayCount === 1 ? "day" : "days"}{customSelected ? " selected" : ""}</p>}
+              <Button
+                className="atlas-time-custom-apply"
+                fullWidth
+                isDisabled={Boolean(customError)}
+                onPress={applyCustomRange}
+                variant={customSelected ? "secondary" : "primary"}
+              >
+                Apply range
+              </Button>
+            </div>}
           </Popover.Dialog>
         </Popover.Content>
       </Popover>

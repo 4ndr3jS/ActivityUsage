@@ -15,7 +15,15 @@ import { Tooltip } from "./dither-kit/tooltip";
 import { XAxis } from "./dither-kit/x-axis";
 import { YAxis } from "./dither-kit/y-axis";
 import type { DitherColor } from "./dither-kit/palette";
-import { createActivityPeriod } from "../activity-period";
+import {
+  canCompareActivityPeriod,
+  createActivityPeriod,
+  createCustomActivityPeriod,
+  customRangeDayCount,
+  shiftCustomDateRange,
+  validateCustomDateRange,
+  type CustomDateRange
+} from "../activity-period";
 import { subscribeActivityRefresh } from "../activity-refresh";
 import { ANDROID_MIRROR_EVENT } from "../android-api";
 import { activitySnapshotKey, coveringActivitySnapshot, createActivitySnapshotCache } from "../activity-snapshots";
@@ -83,6 +91,7 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
   const android = window.ActivityUsageAndroid;
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [range, setRange] = useState<ActivityRange>(isOverview ? 1 : DEFAULT_HISTORY_DAYS);
+  const [customRange, setCustomRange] = useState<CustomDateRange | null>(null);
   const [pickedDay, setPickedDay] = useState<string | null>(null);
   const [wasOverview, setWasOverview] = useState(isOverview);
   const requestVersion = useRef(0);
@@ -117,7 +126,9 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
   // right cached snapshot on its first render.
   if (wasOverview !== isOverview) {
     setWasOverview(isOverview);
-    setRange(isOverview ? 1 : DEFAULT_HISTORY_DAYS);
+    // A user-picked custom range stays selected while moving between activity pages;
+    // default ranges keep their existing per-page behavior.
+    if (customRange === null) setRange(isOverview ? 1 : DEFAULT_HISTORY_DAYS);
     setPickedDay(null);
     setPeriodOffset(0);
     setTimelinePath([]);
@@ -145,22 +156,31 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
   const selectedDay = timelinePeriod ? todayDay(timelinePeriod.start) : pickedDay ?? calendarDay;
   const rangeAnchor = timelinePosition?.anchorDay ?? calendarDay;
   const periodAnchor = range === 1 ? selectedDay : rangeAnchor;
-  const singleDay = timelineSpan ? selectedDay === todayDay(new Date(timelineSpan.end - 1)) : range === 1;
-  const comparePeriod = compare && range !== "all" && view !== "statistics";
-  const requestedPeriod = useMemo(() => createActivityPeriod(
-    range === "all" ? 1 : range, periodOffset, new Date(`${periodAnchor}T12:00:00`)
-  ), [periodAnchor, periodOffset, range]);
+  const customActive = customRange !== null;
+  const customDays = customRange ? customRangeDayCount(customRange) : 0;
+  const singleDay = timelineSpan ? selectedDay === todayDay(new Date(timelineSpan.end - 1)) : customActive ? false : range === 1;
+  const compareAvailable = canCompareActivityPeriod(range, customActive);
+  const comparePeriod = compare && compareAvailable && view !== "statistics";
+  const requestedPeriod = useMemo(() => customRange
+    ? createCustomActivityPeriod(customRange)
+    : createActivityPeriod(range === "all" ? 1 : range, periodOffset, new Date(`${periodAnchor}T12:00:00`)),
+  [customRange, periodAnchor, periodOffset, range]);
   const currentQuery = useMemo<ActivityWatchRange>(() => ({
-    start: range === "all" ? null : requestedPeriod.start.toISOString(),
+    start: !customActive && range === "all" ? null : requestedPeriod.start.toISOString(),
     end: requestedPeriod.end.toISOString(),
     includeBrowserTabs: view === "statistics" || view === "sources"
-  }), [range, requestedPeriod, view]);
+  }), [customActive, range, requestedPeriod, view]);
   const previousQuery = useMemo<ActivityWatchRange | null>(() => {
     if (!comparePeriod) return null;
+    if (customRange) {
+      const previous = createCustomActivityPeriod(shiftCustomDateRange(customRange, -customDays));
+      return { start: previous.start.toISOString(), end: previous.end.toISOString() };
+    }
+    if (range === "all") return null;
     const start = new Date(requestedPeriod.start);
     start.setDate(start.getDate() - range);
     return { start: start.toISOString(), end: requestedPeriod.start.toISOString() };
-  }, [comparePeriod, range, requestedPeriod]);
+  }, [comparePeriod, customDays, customRange, range, requestedPeriod]);
   const currentKey = activitySnapshotKey(currentQuery);
   const previousKey = previousQuery ? activitySnapshotKey(previousQuery) : null;
   const requestKey = JSON.stringify([currentKey, previousKey]);
@@ -290,19 +310,20 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
   }, [events, manualActivities]);
   const period = useMemo(() => {
     if (timelinePeriod) return timelinePeriod;
-    if (range !== "all" || !firstEvent) return requestedPeriod;
+    if (customActive || range !== "all" || !firstEvent) return requestedPeriod;
     const start = new Date(firstEvent);
     start.setHours(0, 0, 0, 0);
     return { start, end: requestedPeriod.end };
-  }, [firstEvent, range, requestedPeriod, timelinePeriod]);
+  }, [customActive, firstEvent, range, requestedPeriod, timelinePeriod]);
+  const statisticsRange = customActive ? customDays : range;
   const statisticsSource = useMemo(() => selectActivityStatisticsSource({
     timelinePeriod,
     period,
-    range,
+    range: statisticsRange,
     snapshot,
     historySnapshot,
     historyPeriod
-  }), [historyPeriod, historySnapshot, period, range, snapshot, timelinePeriod]);
+  }), [historyPeriod, historySnapshot, period, snapshot, statisticsRange, timelinePeriod]);
   const statisticsPeriod = statisticsSource.period;
   const statisticsSnapshot = statisticsSource.snapshot;
   const categoryRevision = isStatistics ? statisticsSnapshot?.fetchedAt : undefined;
@@ -361,7 +382,7 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
     if (device === "phone") return { ...day, computer: 0, combined: day.phone };
     return day;
   }), [days, device]);
-  const needsDeviceHours = view === "overview" && range === 1;
+  const needsDeviceHours = view === "overview" && singleDay;
   const needsHourProfile = view === "insights";
   const needsApps = view === "overview" || view === "insights";
   const includeAppTitles = view === "overview" && showTitles;
@@ -388,7 +409,7 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
   }, [categoryRules, configuredCategoryColors, configuredCategoryRules, device, isStatistics, rulesLoaded, showTitles, statisticsEvents, statisticsHourly, statisticsPeriod, statisticsSnapshot, titleCategoryPaths]);
   const peakDay = visibleDays.reduce<DayActivity | null>((peak, day) => !peak || day.combined > peak.combined ? day : peak, null);
   const periodLabel = labelPeriod(period, singleDay, calendarDay);
-  const navigatorLabel = timelinePeriod || range === 1 || periodOffset < 0 ? periodLabel : formatPeriodLabel(range);
+  const navigatorLabel = timelinePeriod || customActive || range === 1 || periodOffset < 0 ? periodLabel : formatPeriodLabel(range);
   const pageTitle: Record<ActivityView, string> = {
     overview: "Your device activity",
     history: "Activity history",
@@ -434,6 +455,7 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
 
   function selectDay(day: string): void {
     setRange(1);
+    setCustomRange(null);
     setPickedDay(day === calendarDay ? null : day);
     setPeriodOffset(0);
     setTimelinePath([]);
@@ -441,6 +463,19 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
 
   function selectRange(nextRange: AnalyticsRange): void {
     setRange(nextRange);
+    setCustomRange(null);
+    setPickedDay(null);
+    setPeriodOffset(0);
+    setTimelinePath([]);
+  }
+
+  function selectCustomRange(nextRange: CustomDateRange): void {
+    const invalid = validateCustomDateRange(nextRange, calendarDay);
+    if (invalid) {
+      setNotice(invalid);
+      return;
+    }
+    setCustomRange({ ...nextRange });
     setPickedDay(null);
     setPeriodOffset(0);
     setTimelinePath([]);
@@ -460,6 +495,9 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
     if (timelinePosition) {
       const index = timelinePosition.index + offset;
       if (timelinePosition.spans[index]) setTimelinePath(path => [...path.slice(0, -1), { ...timelinePosition, index }]);
+    } else if (customRange) {
+      const next = shiftCustomDateRange(customRange, offset * customDays);
+      if (!validateCustomDateRange(next, calendarDay)) setCustomRange(next);
     } else if (range === 1) selectDay(shiftDay(selectedDay, offset));
     else setPeriodOffset(value => Math.min(0, value + offset));
   }
@@ -497,17 +535,20 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
       {(!android || view !== "settings") && <div className="activity-toolbar" aria-label="Activity controls">
         <div className="activity-period-controls">
           <TimeNavigator
-            canMoveBack={timelinePosition ? timelinePosition.index > 0 : range !== "all"}
+            canMoveBack={timelinePosition ? timelinePosition.index > 0 : customActive || range !== "all"}
             canMoveForward={timelinePosition ? timelinePosition.index < timelinePosition.spans.length - 1
-              : range === 1 ? selectedDay < calendarDay : periodOffset < 0}
+              : customRange ? shiftDay(customRange.endDay, customDays) <= calendarDay
+                : range === 1 ? selectedDay < calendarDay : periodOffset < 0}
             label={navigatorLabel}
             mode={singleDay ? "day" : "range"}
             onMoveBack={() => movePeriod(-1)}
             onMoveForward={() => movePeriod(1)}
+            onSelectCustomRange={selectCustomRange}
             onSelectDay={selectDay}
             onSelectRange={selectRange}
+            selectedCustomRange={timelinePeriod ? undefined : customRange ?? undefined}
             selectedDay={selectedDay}
-            selectedRange={timelinePeriod || range === 1 ? undefined : range}
+            selectedRange={timelinePeriod || customActive || range === 1 ? undefined : range}
             today={calendarDay}
           />
         </div>
@@ -516,14 +557,14 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
             <option value="all">All devices</option><option value="computer">Computer</option><option value="phone">Phone</option>
           </select>
         </label>
-        {!android && view !== "statistics" && <label className="activity-switch"><input type="checkbox" checked={comparePeriod} disabled={range === "all"} onChange={event => setCompare(event.target.checked)} /><span>Compare</span></label>}
+        {!android && view !== "statistics" && <label className="activity-switch"><input type="checkbox" checked={comparePeriod} disabled={!compareAvailable} onChange={event => setCompare(event.target.checked)} /><span>Compare</span></label>}
         {android ? <Popover isOpen={optionsOpen} onOpenChange={setOptionsOpen}>
           <Button className="android-options-trigger" variant="secondary" aria-label="Activity options">Options<ChevronDownIcon /></Button>
           <Popover.Content className="android-options-popover" placement="bottom end" offset={8}>
             <Popover.Dialog className="android-options-menu">
               <Popover.Heading>Activity options</Popover.Heading>
               {view !== "statistics" && view !== "sources" && <label className="activity-switch">
-                <span>Compare previous period</span><input type="checkbox" checked={comparePeriod} disabled={range === "all"} onChange={event => setCompare(event.target.checked)} />
+                <span>Compare previous period</span><input type="checkbox" checked={comparePeriod} disabled={!compareAvailable} onChange={event => setCompare(event.target.checked)} />
               </label>}
               <Button variant="ghost" isDisabled={loading} onPress={() => { setOptionsOpen(false); void loadData(true); }}><RefreshIcon />Refresh activity</Button>
               <Button variant="ghost" isDisabled={!snapshot || exporting} onPress={() => { setOptionsOpen(false); void exportSummary(); }}><ShareIcon />{exporting ? "Saving…" : "Export summary"}</Button>
@@ -564,7 +605,7 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
       {(snapshot || isStatistics) && view !== "sources" && view !== "settings" && (
         <>
           {view === "overview" && <OverviewView days={visibleDays} deviceHours={deviceHours} device={device} apps={apps}
-            periodLabel={periodLabel} singleDay={range === 1} summary={summary}
+            periodLabel={periodLabel} singleDay={singleDay} summary={summary}
             previous={comparePeriod ? previousSummary : null} peakDay={peakDay} />}
           {view === "history" && <HistoryView days={visibleDays} periodLabel={periodLabel} summary={summary} previous={comparePeriod ? previousSummary : null} />}
           {view === "statistics" && <ActivityStatistics stats={statistics} hourly={statisticsHourly}
