@@ -826,7 +826,7 @@ function ActivitySettingsView({ showTitles, includeLabels, autoRefresh, categori
     <section className="activity-glass-card activity-privacy-card"><p className="activity-eyebrow">PRIVACY</p><h2>Local activity controls</h2>
       <PreferenceToggle checked={showTitles} label="Show window titles" note="Window titles may reveal document or page names." onChange={onShowTitles} />
       <PreferenceToggle checked={includeLabels} label="Include app labels in exports" note="Off by default; exports contain totals and daily activity only." onChange={onIncludeLabels} />
-      <PreferenceToggle checked={autoRefresh} label="Refresh automatically" note="Updates every minute and when you return to the app. Days start at midnight." onChange={onAutoRefresh} />
+      <PreferenceToggle checked={autoRefresh} label="Refresh automatically" note="Updates every 15 seconds and when you return to the app. Days start at midnight." onChange={onAutoRefresh} />
       <p className="activity-privacy-note">ActivityWatch data stays in its local database. Activity Usage does not upload device activity.</p>
     </section>
     <section className="activity-glass-card activity-privacy-card"><p className="activity-eyebrow">DISPLAY</p><h2>Reporting time zone</h2>
