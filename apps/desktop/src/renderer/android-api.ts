@@ -18,11 +18,13 @@ export interface ActivityUsageAndroid {
 }
 
 const API_PATH = "/activitywatch";
-const LOCAL_READ_GRACE_MS = 1_500;
+const LOCAL_READ_GRACE_MS = 3_000;
 const PHONE_NEWER_MS = 30_000;
 const MIRROR_RETRY_MS = 60_000;
 export const ANDROID_CONNECTED_EVENT = "activityusage:android-connected";
 export const ANDROID_MIRROR_EVENT = "activityusage:android-mirror-ready";
+export const ANDROID_REFRESH_EVENT = "activityusage:android-refresh";
+export const ANDROID_LOCAL_READY_EVENT = "activityusage:android-local-ready";
 const ANDROID_EXPORT_EVENT = "activityusage:android-export";
 
 type MirrorState = "idle" | "loading" | "ready" | "error";
@@ -40,6 +42,8 @@ export function installAndroidAPI(android: ActivityUsageAndroid): void {
   let mirrorError: string | null = null;
   let mirrorRetryAt = 0;
   let notifiedVersion: string | null = null;
+  let mirrorMissingAnnounced = false;
+  const seenLocalSignatures = new Set<string>();
 
   function resetMirrorState(): void {
     cached = null;
@@ -48,6 +52,20 @@ export function installAndroidAPI(android: ActivityUsageAndroid): void {
     mirrorError = null;
     mirrorRetryAt = 0;
     notifiedVersion = null;
+    mirrorMissingAnnounced = false;
+    seenLocalSignatures.clear();
+  }
+
+  function noteDeliveredLocal(local: ActivityWatchSnapshot | null | undefined): void {
+    if (isUsableLocal(local)) seenLocalSignatures.add(localDataSignature(local));
+  }
+
+  function announceLateLocal(local: ActivityWatchSnapshot | null): void {
+    if (!isUsableLocal(local)) return;
+    const signature = localDataSignature(local);
+    if (seenLocalSignatures.has(signature)) return;
+    seenLocalSignatures.add(signature);
+    window.dispatchEvent(new CustomEvent(ANDROID_LOCAL_READY_EVENT));
   }
 
   window.addEventListener(ANDROID_CONNECTED_EVENT, resetMirrorState);
@@ -73,6 +91,7 @@ export function installAndroidAPI(android: ActivityUsageAndroid): void {
     mirrorState = "ready";
     mirrorError = null;
     mirrorRetryAt = 0;
+    mirrorMissingAnnounced = false;
     if (version && version !== notifiedVersion) {
       notifiedVersion = version;
       window.dispatchEvent(new CustomEvent(ANDROID_MIRROR_EVENT, { detail: { ok: true, version } }));
@@ -83,8 +102,8 @@ export function installAndroidAPI(android: ActivityUsageAndroid): void {
   function refreshMirror(): Promise<ActivityMirror | null> {
     if (!android.hasSyncFolder()) return Promise.resolve(null);
     if (mirrorRequest) return mirrorRequest;
-    if (!cached && mirrorState === "error" && Date.now() < mirrorRetryAt) {
-      return Promise.resolve(null);
+    if (mirrorState === "error" && Date.now() < mirrorRetryAt) {
+      return Promise.resolve(cached?.mirror ?? null);
     }
     mirrorState = cached ? "ready" : "loading";
     mirrorRequest = readMirror()
@@ -108,10 +127,10 @@ export function installAndroidAPI(android: ActivityUsageAndroid): void {
     return refreshMirror();
   }
 
-  function mirrorSnapshot(mirror: ActivityMirror, range: Parameters<typeof selectMirrorRange>[1]): ActivityWatchSnapshot {
+  function mirrorSnapshot(mirror: ActivityMirror, range: Parameters<typeof selectMirrorRange>[1], pending = false): ActivityWatchSnapshot {
     return {
       ...selectMirrorRange(mirror, range, cached?.version),
-      mirrorPending: mirrorRequest !== null,
+      mirrorPending: pending,
       ...(mirrorError ? { mirrorError } : {})
     };
   }
@@ -144,14 +163,20 @@ export function installAndroidAPI(android: ActivityUsageAndroid): void {
 
       // Start the desktop mirror request, but do not make the phone wait for it.
       const mirrorPromise = refreshMirror();
-      const localPromise = readActivityWatchData(range, API_PATH).catch(() => null);
+      let localOutcome: ActivityWatchSnapshot | null | undefined;
+      const localPromise = readActivityWatchData(range, API_PATH)
+        .catch(() => null)
+        .then(value => {
+          localOutcome = value;
+          return value;
+        });
       const local = await Promise.race([
         localPromise,
         new Promise<null>(resolve => window.setTimeout(() => resolve(null), LOCAL_READ_GRACE_MS))
       ]);
-      const pending = currentMirrorPending();
 
-      if (local && hasActivityData(local) && !local.buckets.some(bucket => bucket.error)) {
+      if (isUsableLocal(local)) {
+        noteDeliveredLocal(local);
         if (cached) {
           const mirrored = mirrorSnapshot(cached.mirror, range);
           const localLatest = latestTimestamp([...local.events, ...local.tabs, ...(local.pdfs ?? [])]);
@@ -159,19 +184,43 @@ export function installAndroidAPI(android: ActivityUsageAndroid): void {
           if (localLatest > mirrorLatest + PHONE_NEWER_MS) {
             return {
               ...mergeWithLocalPhone(mirrored, local),
-              mirrorPending: pending,
+              mirrorPending: false,
               ...(mirrorError ? { mirrorError } : {})
             };
           }
           return mirrored;
         }
-        return localSnapshot(local, pending);
+        // The phone is on screen now. If the mirror finishes without a file, nudge the
+        // dashboard once so it stops waiting for PC data.
+        void mirrorPromise.then(mirror => {
+          if (mirror || mirrorMissingAnnounced) return;
+          mirrorMissingAnnounced = true;
+          window.dispatchEvent(new CustomEvent(ANDROID_REFRESH_EVENT));
+        });
+        return localSnapshot(local, currentMirrorPending());
       }
 
-      if (cached) return mirrorSnapshot(cached.mirror, range);
+      if (cached) {
+        // The cached mirror is already usable; a background revalidation is not a pending
+        // phone read. If the slower local phone read lands later, ask the dashboard to reload.
+        void localPromise.then(announceLateLocal);
+        return mirrorSnapshot(cached.mirror, range);
+      }
+
       const mirror = await mirrorPromise;
-      if (mirror) return mirrorSnapshot(mirror, range);
+      if (mirror) {
+        void localPromise.then(announceLateLocal);
+        return mirrorSnapshot(mirror, range);
+      }
+      if (isUsableLocal(localOutcome)) {
+        noteDeliveredLocal(localOutcome);
+        return localSnapshot(localOutcome, currentMirrorPending());
+      }
       const lateLocal = await localPromise;
+      if (isUsableLocal(lateLocal)) {
+        noteDeliveredLocal(lateLocal);
+        return localSnapshot(lateLocal, currentMirrorPending());
+      }
       if (lateLocal) return localSnapshot(lateLocal, false);
       throw new Error(mirrorError ?? "ActivityWatch data is unavailable.");
     },
@@ -220,6 +269,15 @@ export function installAndroidAPI(android: ActivityUsageAndroid): void {
 
 function hasActivityData(snapshot: ActivityWatchSnapshot): boolean {
   return snapshot.events.length > 0 || snapshot.tabs.length > 0 || Boolean(snapshot.pdfs?.length);
+}
+
+function isUsableLocal(snapshot: ActivityWatchSnapshot | null | undefined): snapshot is ActivityWatchSnapshot {
+  return Boolean(snapshot && hasActivityData(snapshot) && !snapshot.buckets.some(bucket => bucket.error));
+}
+
+function localDataSignature(snapshot: ActivityWatchSnapshot): string {
+  const latest = latestTimestamp([...snapshot.events, ...snapshot.tabs, ...(snapshot.pdfs ?? [])]);
+  return `${snapshot.events.length}:${snapshot.tabs.length}:${snapshot.pdfs?.length ?? 0}:${latest}`;
 }
 
 function isValidMirror(value: unknown): value is ActivityMirror {

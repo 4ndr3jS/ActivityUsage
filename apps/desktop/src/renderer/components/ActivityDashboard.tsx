@@ -25,7 +25,7 @@ import {
   type CustomDateRange
 } from "../activity-period";
 import { subscribeActivityRefresh } from "../activity-refresh";
-import { ANDROID_MIRROR_EVENT } from "../android-api";
+import { ANDROID_LOCAL_READY_EVENT, ANDROID_MIRROR_EVENT, ANDROID_REFRESH_EVENT } from "../android-api";
 import { activitySnapshotKey, coveringActivitySnapshot, createActivitySnapshotCache } from "../activity-snapshots";
 import { describeActivitySync } from "../activity-sync-status";
 import { appLabel } from "../app-label";
@@ -257,11 +257,17 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
   }, [autoRefresh, calendarDay, loadData]);
   useEffect(() => {
     if (!android) return undefined;
-    const refreshMirror = (): void => {
+    const refreshData = (): void => {
       if (!document.hidden) void loadData(true);
     };
-    window.addEventListener(ANDROID_MIRROR_EVENT, refreshMirror);
-    return () => window.removeEventListener(ANDROID_MIRROR_EVENT, refreshMirror);
+    for (const name of [ANDROID_MIRROR_EVENT, ANDROID_REFRESH_EVENT, ANDROID_LOCAL_READY_EVENT]) {
+      window.addEventListener(name, refreshData);
+    }
+    return () => {
+      for (const name of [ANDROID_MIRROR_EVENT, ANDROID_REFRESH_EVENT, ANDROID_LOCAL_READY_EVENT]) {
+        window.removeEventListener(name, refreshData);
+      }
+    };
   }, [android, loadData]);
 
   const events = snapshot?.events ?? EMPTY_EVENTS;
