@@ -49,8 +49,8 @@ locally. Keys are category paths; nested categories use `Parent > Child`.
 {
   "rules": [],
   "colors": {
-    "Reading": "#358FF3",
-    "Video, Social & Communication": "#F04646",
+    "Example": "#358FF3",
+    "Work": "#F04646",
     "Games > Sample Game": "#F04646"
   }
 }
@@ -111,6 +111,38 @@ Entries can use strings such as `Parent > Child` or arrays such as
 `["Video", "Example Video"]`. Site names, episode numbers, browser suffixes, and
 common page-title decorations are removed when the label is built. Titles that
 only identify a site or landing page stay in their original child category.
+
+## Title cleanup
+
+Site names and page-title markers are not built into the app; add them locally
+under `titleCleanup` when you use `titles` categories. All four lists are
+optional and empty by default.
+
+```json
+{
+  "rules": [],
+  "titles": ["Shows"],
+  "titleCleanup": {
+    "sites": ["ExampleStream", "Sample.tv", "Watch Shows"],
+    "markers": ["Example Wiki", "Sample Community"],
+    "genericTitles": ["Shows", "Example Home"],
+    "rejectedPhrases": ["watch shows", "free shows", "online free"]
+  }
+}
+```
+
+- `sites`: site or service names removed as title prefixes or suffixes, and
+  rejected when they are the whole title. Multi-word entries also match as a
+  prefix of a suffix.
+- `markers`: case-insensitive substrings that mark wiki, list, or community
+  pages. A title containing one stays in its original child category.
+- `genericTitles`: extra page-chrome labels rejected when they are the whole
+  cleaned title.
+- `rejectedPhrases`: words or phrases rejected when they remain in the cleaned
+  title.
+
+The phone reads this same file from the selected sync folder, and the desktop
+mirror export copies it beside the history file.
 
 For example, this rule assigns any PDF filename or title to a generic
 `Documents` category:
