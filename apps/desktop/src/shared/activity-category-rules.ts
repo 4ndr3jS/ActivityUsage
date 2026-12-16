@@ -1,10 +1,12 @@
-import type { ActivityCategoryConfig, ActivityCategoryRule } from "./desktop-api";
+import type { ActivityCategoryConfig, ActivityCategoryRule, ActivityTitleCleanupConfig } from "./desktop-api";
 
 const ALLOWED_FIELDS = new Set(["app", "title", "url", "domain", "$domain", "filename"]);
 const MAX_RULES = 100;
 const MAX_CATEGORY_DEPTH = 8;
 const MAX_PART_LENGTH = 60;
 const MAX_PATTERN_LENGTH = 500;
+const MAX_TITLE_CLEANUP_ITEMS = 100;
+const MAX_TITLE_CLEANUP_LENGTH = 120;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -79,6 +81,32 @@ export function parseActivityCategoryTitleCategories(value: unknown): string[][]
   return parseCategoryPathList(value, "titles");
 }
 
+function parseTitleCleanupList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const items: string[] = [];
+  for (const entry of value.slice(0, MAX_TITLE_CLEANUP_ITEMS)) {
+    if (typeof entry !== "string") continue;
+    const trimmed = entry.trim();
+    const key = trimmed.toLowerCase();
+    if (!trimmed || trimmed.length > MAX_TITLE_CLEANUP_LENGTH || seen.has(key)) continue;
+    seen.add(key);
+    items.push(trimmed);
+  }
+  return items;
+}
+
+/** User-local cleanup hints for title categories. */
+export function parseActivityCategoryTitleCleanup(value: unknown): ActivityTitleCleanupConfig {
+  const cleanup = isRecord(value) && isRecord(value.titleCleanup) ? value.titleCleanup : {};
+  return {
+    sites: parseTitleCleanupList(cleanup.sites),
+    markers: parseTitleCleanupList(cleanup.markers),
+    genericTitles: parseTitleCleanupList(cleanup.genericTitles),
+    rejectedPhrases: parseTitleCleanupList(cleanup.rejectedPhrases)
+  };
+}
+
 /** User-local color overrides keyed by category path, e.g. "Games > Sample Game". */
 export function parseActivityCategoryColors(value: unknown): Record<string, string> {
   if (!isRecord(value) || !isRecord(value.colors)) return {};
@@ -101,6 +129,7 @@ export function parseActivityCategoryConfig(value: unknown): ActivityCategoryCon
     colors: parseActivityCategoryColors(value),
     flat: parseActivityCategoryFlatCategories(value),
     leaf: parseActivityCategoryLeafCategories(value),
-    titles: parseActivityCategoryTitleCategories(value)
+    titles: parseActivityCategoryTitleCategories(value),
+    titleCleanup: parseActivityCategoryTitleCleanup(value)
   };
 }

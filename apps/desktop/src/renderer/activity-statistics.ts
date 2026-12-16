@@ -1,4 +1,4 @@
-import type { ActivityWatchCategory, ActivityWatchRecord, ActivityWatchSnapshot, ActivityWatchTab } from "../shared/desktop-api";
+import type { ActivityTitleCleanupConfig, ActivityWatchCategory, ActivityWatchRecord, ActivityWatchSnapshot, ActivityWatchTab } from "../shared/desktop-api";
 import { classifyActivity, compileActivityCategories, type CompiledActivityCategoryRule } from "./activity-categories";
 import { appLabel } from "./app-label";
 import { browserOf, createBrowserTabMatcher, splitActivitySpan } from "./browser-activity";
@@ -74,7 +74,8 @@ export function buildActivityStatistics(
   context?: Pick<ActivityWatchSnapshot, "buckets" | "tabs" | "pdfs">,
   configuredRules: CompiledActivityCategoryRule[] = [],
   colorOverrides: Record<string, string> = {},
-  titleCategories: readonly string[][] = []
+  titleCategories: readonly string[][] = [],
+  titleCleanup?: ActivityTitleCleanupConfig
 ): ActivityStatistics {
   const { rules, unsupported } = compileActivityCategories(categories);
   const categoryPaths = new Map(categories.map(category => [
@@ -120,7 +121,7 @@ export function buildActivityStatistics(
   function applyTitleCategory(path: string[], title: string | null, tab: ActivityWatchTab | undefined): string[] {
     const category = titleCategoryFor(path);
     if (!category) return path;
-    const label = titleGroupLabel(title || tab?.title);
+    const label = titleGroupLabel(title || tab?.title, titleCleanup);
     if (!label) return path;
     const prefix = path.slice(0, category.length);
     const key = `${JSON.stringify(prefix)}\u0000${normalizeTitleKey(label)}`;

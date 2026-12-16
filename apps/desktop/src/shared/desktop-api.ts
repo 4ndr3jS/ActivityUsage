@@ -111,6 +111,18 @@ export interface ActivityCategoryRule {
   ignoreCase?: boolean;
 }
 
+/** User-local cleanup hints for title categories; keeps site-specific names out of app code. */
+export interface ActivityTitleCleanupConfig {
+  /** Site or service names peeled off title prefixes and suffixes, and rejected as standalone titles. */
+  sites: string[];
+  /** Substrings marking wiki, list, or community pages that should stay in their original category. */
+  markers: string[];
+  /** Extra page-chrome labels rejected when they are the whole cleaned title. */
+  genericTitles: string[];
+  /** Phrases rejected when they remain in a cleaned title. */
+  rejectedPhrases: string[];
+}
+
 /** Optional user-local category color overrides, keyed by "Parent > Child". */
 export interface ActivityCategoryConfig {
   rules: ActivityCategoryRule[];
@@ -121,6 +133,8 @@ export interface ActivityCategoryConfig {
   leaf: string[][];
   /** Category paths that are grouped by the recorded window or tab title instead of their children. */
   titles: string[][];
+  /** Local hints for cleaning recorded titles in title categories. */
+  titleCleanup: ActivityTitleCleanupConfig;
 }
 
 export interface ManualActivityEntry {

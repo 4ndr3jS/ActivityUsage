@@ -4,5 +4,11 @@
   "colors": {},
   "flat": [],
   "leaf": [],
-  "titles": []
+  "titles": [],
+  "titleCleanup": {
+    "sites": [],
+    "markers": [],
+    "genericTitles": [],
+    "rejectedPhrases": []
+  }
 }

@@ -5,7 +5,8 @@ import {
   parseActivityCategoryFlatCategories,
   parseActivityCategoryLeafCategories,
   parseActivityCategoryRules,
-  parseActivityCategoryTitleCategories
+  parseActivityCategoryTitleCategories,
+  parseActivityCategoryTitleCleanup
 } from "./activity-category-rules";
 
 it("reads the rules object or a bare rule array", () => {
@@ -47,6 +48,35 @@ it("reads flat, leaf and title categories from strings and arrays", () => {
     flat: [["Example"]],
     leaf: [["Example", "Child"]],
     titles: [["Shows"]]
+  });
+});
+
+it("reads title cleanup hints and defaults missing fields to empty lists", () => {
+  expect(parseActivityCategoryConfig({ rules: [] }).titleCleanup).toEqual({
+    sites: [],
+    markers: [],
+    genericTitles: [],
+    rejectedPhrases: []
+  });
+  expect(parseActivityCategoryTitleCleanup({
+    titleCleanup: {
+      sites: [" ExampleStream ", "example.tv", "EXAMPLESTREAM", "", 4, "Too ".repeat(80)],
+      markers: ["Example Wiki", "Example Wiki"],
+      genericTitles: ["Example Home"],
+      rejectedPhrases: ["watch shows", "free shows"],
+      unknown: ["ignored"]
+    }
+  })).toEqual({
+    sites: ["ExampleStream", "example.tv"],
+    markers: ["Example Wiki"],
+    genericTitles: ["Example Home"],
+    rejectedPhrases: ["watch shows", "free shows"]
+  });
+  expect(parseActivityCategoryTitleCleanup({ titleCleanup: "bad" })).toEqual({
+    sites: [],
+    markers: [],
+    genericTitles: [],
+    rejectedPhrases: []
   });
 });
 

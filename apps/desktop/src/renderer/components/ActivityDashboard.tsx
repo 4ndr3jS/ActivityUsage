@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Popover } from "@heroui/react";
 import { sliceActivitySnapshot } from "../../shared/activity-mirror";
-import type { ActivityDevice, ActivityMirrorStatus, ActivityWatchBucket, ActivityWatchCategory, ActivityWatchRange, ActivityWatchRecord, ActivityWatchSnapshot, ManualActivityEntry } from "../../shared/desktop-api";
+import type { ActivityDevice, ActivityMirrorStatus, ActivityTitleCleanupConfig, ActivityWatchBucket, ActivityWatchCategory, ActivityWatchRange, ActivityWatchRecord, ActivityWatchSnapshot, ManualActivityEntry } from "../../shared/desktop-api";
 import { ChevronDownIcon, RefreshIcon, ShareIcon } from "../icons";
 import { Area } from "./dither-kit/area";
 import { AreaChart } from "./dither-kit/area-chart";
@@ -112,6 +112,7 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
   const [flatCategoryPaths, setFlatCategoryPaths] = useState<string[][]>(() => DEFAULT_ACTIVITY_CATEGORY_CONFIG.flat);
   const [leafCategoryPaths, setLeafCategoryPaths] = useState<string[][]>(() => DEFAULT_ACTIVITY_CATEGORY_CONFIG.leaf);
   const [titleCategoryPaths, setTitleCategoryPaths] = useState<string[][]>(() => DEFAULT_ACTIVITY_CATEGORY_CONFIG.titles);
+  const [titleCleanup, setTitleCleanup] = useState<ActivityTitleCleanupConfig>(() => DEFAULT_ACTIVITY_CATEGORY_CONFIG.titleCleanup);
   const [manualActivities, setManualActivities] = useState<ManualActivityEntry[]>(readManualActivities);
   const [manualHydrated, setManualHydrated] = useState(false);
   const [rulesStatus, setRulesStatus] = useState<"loading" | "ready" | "error">("loading");
@@ -342,6 +343,7 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
       setFlatCategoryPaths(config.flat);
       setLeafCategoryPaths(config.leaf);
       setTitleCategoryPaths(config.titles);
+      setTitleCleanup(config.titleCleanup);
     }).catch(() => {});
     return () => { active = false; };
   }, []);
@@ -411,8 +413,9 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
   const statistics = useMemo(() => {
     if (!isStatistics || !statisticsSnapshot || !rulesLoaded) return null;
     return buildActivityStatistics(filterEvents(statisticsEvents, device), categoryRules,
-      statisticsPeriod, statisticsHourly, showTitles, statisticsSnapshot, configuredCategoryRules, configuredCategoryColors, titleCategoryPaths);
-  }, [categoryRules, configuredCategoryColors, configuredCategoryRules, device, isStatistics, rulesLoaded, showTitles, statisticsEvents, statisticsHourly, statisticsPeriod, statisticsSnapshot, titleCategoryPaths]);
+      statisticsPeriod, statisticsHourly, showTitles, statisticsSnapshot, configuredCategoryRules, configuredCategoryColors,
+      titleCategoryPaths, titleCleanup);
+  }, [categoryRules, configuredCategoryColors, configuredCategoryRules, device, isStatistics, rulesLoaded, showTitles, statisticsEvents, statisticsHourly, statisticsPeriod, statisticsSnapshot, titleCategoryPaths, titleCleanup]);
   const peakDay = visibleDays.reduce<DayActivity | null>((peak, day) => !peak || day.combined > peak.combined ? day : peak, null);
   const periodLabel = labelPeriod(period, singleDay, calendarDay);
   const navigatorLabel = timelinePeriod || customActive || range === 1 || periodOffset < 0 ? periodLabel : formatPeriodLabel(range);
@@ -435,6 +438,7 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
     setFlatCategoryPaths(config.flat);
     setLeafCategoryPaths(config.leaf);
     setTitleCategoryPaths(config.titles);
+    setTitleCleanup(config.titleCleanup);
   }
 
   function addManualActivity(input: { activity: string; category: string[]; hours: number }): { ok: boolean; error?: string } {
