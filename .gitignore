@@ -35,9 +35,15 @@ PROJECT_STATE.md
 **/activity-category-rules.local.json
 **/manual-activity-entries.json
 activitywatch-export*.json
+activityusage-device-activity.json
 aw-export*/
 activity-mirror*/
+activity-mirror.json
 *.history.json.gz
+activityusage-history.json.gz
+*.apk
+*.keystore
+cloud/
 
 # Build artifacts and installers
 *.zip
