@@ -22,5 +22,5 @@
       "@/*": ["./src/renderer/*"]
     }
   },
-  "include": ["src", "*.ts"]
+  "include": ["src", "*.ts", "../../tooling/export-activity-mirror.ts"]
 }

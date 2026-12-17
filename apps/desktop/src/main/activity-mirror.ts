@@ -11,7 +11,7 @@ import type { ActivityMirrorSettings, ActivityMirrorStatus, ManualActivityEntry 
 const gzipAsync = promisify(gzip);
 const DEFAULT_INTERVAL_MINUTES = 5;
 const MAX_INTERVAL_MINUTES = 1_440;
-const MAX_RANGE_DAYS = 3_650;
+const MAX_RANGE_DAYS = 366;
 const STARTUP_EXPORT_DELAY_MS = 2_000;
 
 interface StoredMirrorState extends ActivityMirrorSettings {
