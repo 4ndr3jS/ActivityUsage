@@ -21,11 +21,8 @@ const COVERAGE_SAMPLES = 4;
 const MIN_MATTE_COVERAGE = 0.25;
 
 const appPngSize = 1024;
-const webLogoSize = 512;
+const logoSize = 512;
 const icoSizes = [16, 24, 32, 48, 64, 128, 256];
-// The favicon is fetched on every page view and Windows only reads the small
-// representations of the installer's `iconUrl`, so the web copy stops at 48.
-const webIcoSizes = [16, 32, 48];
 const icnsRepresentations = [
   ["icp4", 16],
   ["icp5", 32],
@@ -49,24 +46,18 @@ const installerRoot = path.join(repoRoot, "apps", "desktop", "resources", "insta
 const icnsPath = path.join(installerRoot, "activityusage.icns");
 const supersededIcnsPath = path.join(destinationRoot, "activityusage.icns");
 const dmgBackgroundPath = path.join(installerRoot, "dmg-background.png");
-const webPublicRoot = path.join(repoRoot, "apps", "web", "public");
-const webLogoPath = path.join(webPublicRoot, "logo.png");
-const webIconPath = path.join(webPublicRoot, "icon.ico");
 
 await mkdir(destinationRoot, { recursive: true });
 await mkdir(installerRoot, { recursive: true });
-await mkdir(webPublicRoot, { recursive: true });
 
 const artwork = readArtwork(PNG.sync.read(await readFile(masterPath)));
 // Writing the cut-out master back keeps the branding copy matching what ships,
 // and makes a second run a no-op because `readArtwork` honours an alpha channel
 // that is already there.
 await writeFile(masterPath, PNG.sync.write(renderIcon(artwork, artwork.width)));
-await writeFile(brandingLogoPath, PNG.sync.write(renderIcon(artwork, webLogoSize)));
+await writeFile(brandingLogoPath, PNG.sync.write(renderIcon(artwork, logoSize)));
 await writeFile(pngPath, PNG.sync.write(renderIcon(artwork, appPngSize)));
-await writeFile(webLogoPath, PNG.sync.write(renderIcon(artwork, webLogoSize)));
 await writeFile(icoPath, await renderIco(artwork, icoSizes));
-await writeFile(webIconPath, await renderIco(artwork, webIcoSizes));
 await writeFile(icnsPath, renderIcns(artwork));
 await writeFile(dmgBackgroundPath, PNG.sync.write(createDmgBackground()));
 await rm(supersededIcnsPath, { force: true });
@@ -76,8 +67,6 @@ const written = [
   brandingLogoPath,
   pngPath,
   icoPath,
-  webLogoPath,
-  webIconPath,
   icnsPath,
   dmgBackgroundPath
 ];

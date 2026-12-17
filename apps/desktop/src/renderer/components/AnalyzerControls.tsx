@@ -1,5 +1,4 @@
-import type { DashboardProvider } from "@activityusage/contracts";
-import { Button, Label, ListBox, Popover, Select, Tooltip } from "@heroui/react";
+import { Button, Label, Popover, Tooltip } from "@heroui/react";
 import { useState } from "react";
 import {
   customRangeDayCount,
@@ -7,7 +6,7 @@ import {
   validateCustomDateRange,
   type CustomDateRange
 } from "../activity-period";
-import { formatPeriodLabel, shiftDay, todayDay, type AnalyticsRange, type ProviderScope } from "../personal-analytics";
+import { formatPeriodLabel, shiftDay, todayDay, type AnalyticsRange } from "../personal-analytics";
 import {
   CalendarRangeIcon,
   CheckIcon,
@@ -16,10 +15,8 @@ import {
   ChevronRightIcon,
   DayIcon,
   HistoryIcon,
-  ProvidersIcon,
   TrendsIcon
 } from "../icons";
-import { ProviderLogo } from "./ProviderLogo";
 
 interface TimeNavigatorProps {
   backgroundActivity?: React.ReactNode;
@@ -225,61 +222,5 @@ export function TimeNavigator({
       </Tooltip>
       {backgroundActivity}
     </div>
-  );
-}
-
-export function ProviderScopeSelect({
-  providers,
-  value,
-  onChange
-}: {
-  providers: DashboardProvider[];
-  value: ProviderScope;
-  onChange(value: ProviderScope): void;
-}): React.JSX.Element {
-  const selectedProvider = providers.find((provider) => provider.id === value);
-
-  return (
-    <Select
-      aria-label="Tool"
-      className="atlas-provider-select"
-      onSelectionChange={(key) => {
-        if (key !== null) onChange(String(key));
-      }}
-      selectedKey={value}
-      variant="secondary"
-    >
-      <Select.Trigger className="atlas-provider-select__trigger">
-        <Select.Value className="atlas-provider-select__value">
-          {selectedProvider
-            ? <ProviderLogo mini providerID={selectedProvider.id} providerName={selectedProvider.name} />
-            : (
-              <span aria-hidden="true" className="atlas-provider-option__all-icon">
-                <ProvidersIcon />
-              </span>
-            )}
-          <span className="truncate">{selectedProvider?.name ?? "All tools"}</span>
-        </Select.Value>
-        <Select.Indicator />
-      </Select.Trigger>
-      <Select.Popover className="atlas-provider-select__popover" placement="bottom end">
-        <ListBox aria-label="Tools" className="atlas-provider-options">
-          <ListBox.Item className="atlas-provider-option" id="all" textValue="All tools">
-            <span aria-hidden="true" className="atlas-provider-option__all-icon">
-              <ProvidersIcon />
-            </span>
-            <span className="atlas-provider-option__label">All tools</span>
-            <ListBox.ItemIndicator />
-          </ListBox.Item>
-          {providers.map((provider) => (
-            <ListBox.Item className="atlas-provider-option" id={provider.id} key={provider.id} textValue={provider.name}>
-              <ProviderLogo mini providerID={provider.id} providerName={provider.name} />
-              <span className="atlas-provider-option__label">{provider.name}</span>
-              <ListBox.ItemIndicator />
-            </ListBox.Item>
-          ))}
-        </ListBox>
-      </Select.Popover>
-    </Select>
   );
 }

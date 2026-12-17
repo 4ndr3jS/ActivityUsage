@@ -1,4 +1,4 @@
-import type { AppRoute, EngineStatus } from "../../shared/desktop-api";
+import type { AppRoute } from "../../shared/desktop-api";
 import { useLayoutEffect, useRef } from "react";
 import { DayIcon, InsightsIcon, PulseIcon, SettingsIcon, StatisticsIcon, TrendsIcon } from "../icons";
 
@@ -7,11 +7,6 @@ interface AppShellProps {
   onNavigate(route: AppRoute): void;
   updateControl?: React.ReactNode;
   children: React.ReactNode;
-  /** Kept optional for callers compiled from older local builds. */
-  engineStatus?: EngineStatus;
-  noticeCount?: number;
-  profileBadge?: boolean;
-  activityControl?: React.ReactNode;
 }
 
 const primaryNavigation: Array<{
@@ -32,11 +27,7 @@ const routeTitles: Record<AppRoute, string> = {
   statistics: "Statistics",
   insights: "Insights",
   sources: "Sources",
-  limits: "Device limits",
-  alerts: "Activity alerts",
-  profile: "Device profile",
-  settings: "Settings",
-  diagnostics: "Activity sources"
+  settings: "Settings"
 };
 
 export function AppShell({ route, onNavigate, updateControl, children }: AppShellProps): React.JSX.Element {

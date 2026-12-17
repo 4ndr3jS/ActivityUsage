@@ -1,6 +1,5 @@
 @import "tailwindcss";
 @import "@heroui/styles";
-@import "./components/usage-primitives.css";
 
 @theme {
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Inter Variable", Inter, "Segoe UI", sans-serif;
@@ -1447,10 +1446,6 @@
 
 .atlas-stat::before {
   content: none;
-}
-
-.atlas-stat .usage-kpi__title {
-  color: var(--muted);
 }
 
 .atlas-stat strong {

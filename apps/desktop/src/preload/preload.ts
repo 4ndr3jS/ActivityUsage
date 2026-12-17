@@ -2,15 +2,7 @@ import { contextBridge, ipcRenderer } from "electron";
 import type { ActivityUsageDesktopAPI } from "../shared/desktop-api";
 import { IPC } from "../shared/desktop-api";
 
-type ActivityOnlyDesktopAPI = Pick<ActivityUsageDesktopAPI,
-  "platform" | "getActivityWatchData" | "getActivityWatchCategories" | "getActivityCategoryRules" |
-  "saveActivityCategoryBehaviors" | "getActivityMirrorStatus" | "chooseActivityMirrorFolder" |
-  "updateActivityMirrorSettings" | "exportActivityMirror" | "onActivityMirrorStatus" |
-  "getManualActivityEntries" | "getSyncedManualActivityEntries" | "saveManualActivityEntries" | "saveActivityWatchExport" |
-  "getUpdateState" | "checkForUpdates" | "installUpdate" | "onUpdateState"
->;
-
-const api: ActivityOnlyDesktopAPI = {
+const api: ActivityUsageDesktopAPI = {
   platform: process.platform,
   getActivityWatchData: range => ipcRenderer.invoke(IPC.activityWatchData, range),
   getActivityWatchCategories: () => ipcRenderer.invoke(IPC.activityWatchCategories),

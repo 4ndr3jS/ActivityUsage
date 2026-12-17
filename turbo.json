@@ -4,10 +4,7 @@
     "build": {
       "dependsOn": ["^build"],
       "outputs": [
-        ".next/**",
-        "!.next/cache/**",
-        ".vite/renderer-check/**",
-        "dist/**"
+        ".vite/renderer-check/**"
       ]
     },
     "dev": {
