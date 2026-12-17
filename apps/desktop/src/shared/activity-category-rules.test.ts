@@ -1,12 +1,14 @@
 import { expect, it } from "vitest";
 import {
+  CATEGORY_RULES_READ_ERROR,
   parseActivityCategoryConfig,
   parseActivityCategoryColors,
   parseActivityCategoryFlatCategories,
   parseActivityCategoryLeafCategories,
   parseActivityCategoryRules,
   parseActivityCategoryTitleCategories,
-  parseActivityCategoryTitleCleanup
+  parseActivityCategoryTitleCleanup,
+  parseCategoryRulesDocument
 } from "./activity-category-rules";
 
 it("reads the rules object or a bare rule array", () => {
@@ -78,6 +80,14 @@ it("reads title cleanup hints and defaults missing fields to empty lists", () =>
     genericTitles: [],
     rejectedPhrases: []
   });
+});
+
+it("parses valid rule documents and reports corrupt files", () => {
+  expect(parseCategoryRulesDocument("{\"rules\":[]}")).toEqual({ rules: [] });
+  expect(parseCategoryRulesDocument("[{\"category\":[\"Example\"]}]")).toEqual([{ category: ["Example"] }]);
+  for (const text of ["", "{bad", "null", "\"text\"", "42"]) {
+    expect(() => parseCategoryRulesDocument(text)).toThrow(CATEGORY_RULES_READ_ERROR);
+  }
 });
 
 it("skips malformed rules and unsupported fields", () => {

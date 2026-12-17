@@ -1,6 +1,6 @@
 import { readActivityWatchCategories, readActivityWatchData } from "../shared/activitywatch";
 import { selectMirrorRange, type ActivityMirror } from "../shared/activity-mirror";
-import { parseActivityCategoryConfig } from "../shared/activity-category-rules";
+import { CATEGORY_RULES_READ_ERROR, parseActivityCategoryConfig } from "../shared/activity-category-rules";
 import { DEFAULT_ACTIVITY_CATEGORY_CONFIG } from "./activity-category-rules";
 import type { ActivityUsageDesktopAPI, ActivityWatchSnapshot, ActivityWatchTab, DesktopUpdateState, ManualActivityEntry } from "../shared/desktop-api";
 
@@ -230,7 +230,7 @@ export function installAndroidAPI(android: ActivityUsageAndroid): void {
         const json = typeof android.getCategoryRules === "function" ? android.getCategoryRules() : "";
         return json.trim() ? parseActivityCategoryConfig(JSON.parse(json)) : DEFAULT_ACTIVITY_CATEGORY_CONFIG;
       } catch {
-        return DEFAULT_ACTIVITY_CATEGORY_CONFIG;
+        throw new Error(CATEGORY_RULES_READ_ERROR);
       }
     },
     getManualActivityEntries: async () => {

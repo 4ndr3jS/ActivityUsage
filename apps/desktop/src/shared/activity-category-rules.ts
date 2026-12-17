@@ -8,8 +8,22 @@ const MAX_PATTERN_LENGTH = 500;
 const MAX_TITLE_CLEANUP_ITEMS = 100;
 const MAX_TITLE_CLEANUP_LENGTH = 120;
 
+export const CATEGORY_RULES_READ_ERROR = "Category rules could not be read. Fix or remove activity-category-rules.json.";
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+/** Parse a rules file while distinguishing real corruption from valid config shapes. */
+export function parseCategoryRulesDocument(text: string): Record<string, unknown> | unknown[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error(CATEGORY_RULES_READ_ERROR);
+  }
+  if (!parsed || typeof parsed !== "object") throw new Error(CATEGORY_RULES_READ_ERROR);
+  return parsed as Record<string, unknown> | unknown[];
 }
 
 /**

@@ -17,7 +17,13 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSy
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { readActivityWatchCategories, readActivityWatchData } from "../shared/activitywatch";
-import { parseActivityCategoryConfig, parseActivityCategoryFlatCategories, parseActivityCategoryLeafCategories } from "../shared/activity-category-rules";
+import {
+  CATEGORY_RULES_READ_ERROR,
+  parseActivityCategoryConfig,
+  parseActivityCategoryFlatCategories,
+  parseActivityCategoryLeafCategories,
+  parseCategoryRulesDocument
+} from "../shared/activity-category-rules";
 import { parseManualActivityEntries } from "../shared/manual-activity-entries";
 import defaultCategoryRules from "../../config/activity-category-rules.example.json";
 import { ActivityMirrorService } from "./activity-mirror";
@@ -161,9 +167,9 @@ function registerIPC(): void {
         mkdirSync(path.dirname(filePath), { recursive: true });
         writeFileSync(filePath, JSON.stringify(defaultCategoryRules, null, 2), { encoding: "utf8", mode: 0o600 });
       }
-      return parseActivityCategoryConfig(JSON.parse(readFileSync(filePath, "utf8")));
+      return parseActivityCategoryConfig(parseCategoryRulesDocument(readFileSync(filePath, "utf8")));
     } catch {
-      return parseActivityCategoryConfig(defaultCategoryRules);
+      throw new Error(CATEGORY_RULES_READ_ERROR);
     }
   });
   ipcMain.handle(IPC.activityCategoryBehaviorsSave, (event, value: unknown) => {
@@ -173,10 +179,15 @@ function registerIPC(): void {
     const leaf = parseActivityCategoryLeafCategories({ leaf: candidate.leaf });
     const filePath = path.join(app.getPath("userData"), "activity-category-rules.json");
     let current: Record<string, unknown> = {};
-    try {
-      const parsed: unknown = JSON.parse(readFileSync(filePath, "utf8"));
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) current = parsed as Record<string, unknown>;
-    } catch { /* Create the file below. */ }
+    if (existsSync(filePath)) {
+      let parsed: Record<string, unknown> | unknown[];
+      try {
+        parsed = parseCategoryRulesDocument(readFileSync(filePath, "utf8"));
+      } catch {
+        throw new Error(CATEGORY_RULES_READ_ERROR);
+      }
+      current = Array.isArray(parsed) ? { rules: parsed } : parsed;
+    }
     const next = {
       ...current,
       version: typeof current.version === "number" ? current.version : 1,

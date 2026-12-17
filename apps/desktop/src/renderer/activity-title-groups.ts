@@ -135,10 +135,16 @@ function stripLeadingWatch(value: string): string {
   return next || value;
 }
 
+function decodeCodePoint(value: number): string {
+  return Number.isInteger(value) && value > 0 && value <= 0x10ffff && (value < 0xd800 || value > 0xdfff)
+    ? String.fromCodePoint(value)
+    : "";
+}
+
 function decodeEntities(value: string): string {
   return value
-    .replace(/&#(\d+);/g, (_, code: string) => String.fromCodePoint(Number(code)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, code: string) => String.fromCodePoint(Number.parseInt(code, 16)))
+    .replace(/&#(\d+);/g, (_, code: string) => decodeCodePoint(Number(code)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, code: string) => decodeCodePoint(Number.parseInt(code, 16)))
     .replace(/&(amp|quot|apos|lt|gt|nbsp);/gi, (_, entity: string) => {
       switch (entity.toLowerCase()) {
         case "amp": return "&";

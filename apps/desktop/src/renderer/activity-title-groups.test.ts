@@ -27,6 +27,8 @@ it("removes episode numbers, language markers, and configured site prefixes", ()
 it("decodes page-title entities and keeps meaningful title details", () => {
   expect(titleGroupLabel("Example&#39;s Second Show · ExampleStream", cleanup)).toBe("Example's Second Show");
   expect(titleGroupLabel("Example Show (Director's cut) · ExampleStream", cleanup)).toBe("Example Show (Director's cut)");
+  expect(titleGroupLabel("Example &#9999999; Show · ExampleStream", cleanup)).toBe("Example Show");
+  expect(titleGroupLabel("Example &#x110000; Show · ExampleStream", cleanup)).toBe("Example Show");
 });
 
 it("rejects configured markers, generic titles, phrases, and page chrome", () => {

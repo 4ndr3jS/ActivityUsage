@@ -34,6 +34,7 @@ import { appLabel } from "../app-label";
 import { buildActivityStatistics } from "../activity-statistics";
 import { compileConfiguredCategoryRules } from "../activity-categories";
 import { DEFAULT_ACTIVITY_CATEGORY_CONFIG } from "../activity-category-rules";
+import { CATEGORY_RULES_READ_ERROR } from "../../shared/activity-category-rules";
 import { selectActivityStatisticsSource } from "../activity-statistics-period";
 import { manualActivityRecords, manualRecordKey, placeManualActivity, withManualActivities } from "../manual-activity";
 import { formatPeriodLabel, shiftDay, todayDay, type AnalyticsRange } from "../personal-analytics";
@@ -346,7 +347,9 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
       setLeafCategoryPaths(config.leaf);
       setTitleCategoryPaths(config.titles);
       setTitleCleanup(config.titleCleanup);
-    }).catch(() => {});
+    }).catch(() => {
+      if (active) setNotice(CATEGORY_RULES_READ_ERROR);
+    });
     return () => { active = false; };
   }, []);
   useEffect(() => {
@@ -920,7 +923,7 @@ function CategoryBehaviorSettings({ categories, flatCategories, leafCategories, 
       if (mode === "leaf") leaf.push([name]);
       await onSave(flat, leaf);
     } catch {
-      setError("The category behavior could not be saved.");
+      setError("The category behavior could not be saved. Check activity-category-rules.json and try again.");
     } finally {
       setSaving(null);
     }
