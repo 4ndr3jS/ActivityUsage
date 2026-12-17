@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   canCompareActivityPeriod,
+  canMoveCustomDateRangeForward,
   createCustomActivityPeriod,
   customRangeDayCount,
   isCalendarDay,
   MAX_CUSTOM_RANGE_DAYS,
+  moveCustomDateRange,
   shiftCustomDateRange,
   validateCustomDateRange
 } from "./activity-period";
@@ -51,5 +53,28 @@ describe("custom activity date ranges", () => {
     expect(canCompareActivityPeriod("all", true)).toBe(true);
     expect(canCompareActivityPeriod(30, false)).toBe(true);
     expect(canCompareActivityPeriod(1, false)).toBe(true);
+  });
+
+  it("pages custom ranges forward to a final range ending today", () => {
+    const today = "2026-12-16";
+    expect(moveCustomDateRange({ startDay: "2026-12-01", endDay: "2026-12-03" }, 1, today)).toEqual({
+      startDay: "2026-12-04", endDay: "2026-12-06"
+    });
+    const beforeToday = { startDay: "2026-12-13", endDay: "2026-12-15" };
+    expect(canMoveCustomDateRangeForward(beforeToday, today)).toBe(true);
+    expect(moveCustomDateRange(beforeToday, 1, today)).toEqual({ startDay: "2026-12-14", endDay: "2026-12-16" });
+    expect(moveCustomDateRange({ startDay: "2026-12-14", endDay: "2026-12-16" }, 1, today)).toBeNull();
+    expect(canMoveCustomDateRangeForward({ startDay: "2026-12-14", endDay: "2026-12-16" }, today)).toBe(false);
+    expect(moveCustomDateRange({ startDay: "2026-12-14", endDay: "2026-12-16" }, -1, today)).toEqual({
+      startDay: "2026-12-11", endDay: "2026-12-13"
+    });
+  });
+
+  it("moves single-day custom ranges one day at a time through today", () => {
+    const today = "2026-12-16";
+    expect(canMoveCustomDateRangeForward({ startDay: "2026-12-15", endDay: "2026-12-15" }, today)).toBe(true);
+    expect(moveCustomDateRange({ startDay: "2026-12-15", endDay: "2026-12-15" }, 1, today))
+      .toEqual({ startDay: "2026-12-16", endDay: "2026-12-16" });
+    expect(moveCustomDateRange({ startDay: "2026-12-16", endDay: "2026-12-16" }, 1, today)).toBeNull();
   });
 });

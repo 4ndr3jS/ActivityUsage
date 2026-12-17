@@ -17,9 +17,11 @@ import { YAxis } from "./dither-kit/y-axis";
 import type { DitherColor } from "./dither-kit/palette";
 import {
   canCompareActivityPeriod,
+  canMoveCustomDateRangeForward,
   createActivityPeriod,
   createCustomActivityPeriod,
   customRangeDayCount,
+  moveCustomDateRange,
   shiftCustomDateRange,
   validateCustomDateRange,
   type CustomDateRange
@@ -159,7 +161,7 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
   const periodAnchor = range === 1 ? selectedDay : rangeAnchor;
   const customActive = customRange !== null;
   const customDays = customRange ? customRangeDayCount(customRange) : 0;
-  const singleDay = timelineSpan ? selectedDay === todayDay(new Date(timelineSpan.end - 1)) : customActive ? false : range === 1;
+  const singleDay = timelineSpan ? selectedDay === todayDay(new Date(timelineSpan.end - 1)) : customActive ? customDays === 1 : range === 1;
   const compareAvailable = canCompareActivityPeriod(range, customActive);
   const comparePeriod = compare && compareAvailable && view !== "statistics";
   const requestedPeriod = useMemo(() => customRange
@@ -506,8 +508,8 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
       const index = timelinePosition.index + offset;
       if (timelinePosition.spans[index]) setTimelinePath(path => [...path.slice(0, -1), { ...timelinePosition, index }]);
     } else if (customRange) {
-      const next = shiftCustomDateRange(customRange, offset * customDays);
-      if (!validateCustomDateRange(next, calendarDay)) setCustomRange(next);
+      const next = moveCustomDateRange(customRange, offset, calendarDay);
+      if (next) setCustomRange(next);
     } else if (range === 1) selectDay(shiftDay(selectedDay, offset));
     else setPeriodOffset(value => Math.min(0, value + offset));
   }
@@ -547,7 +549,7 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
           <TimeNavigator
             canMoveBack={timelinePosition ? timelinePosition.index > 0 : customActive || range !== "all"}
             canMoveForward={timelinePosition ? timelinePosition.index < timelinePosition.spans.length - 1
-              : customRange ? shiftDay(customRange.endDay, customDays) <= calendarDay
+              : customRange ? canMoveCustomDateRangeForward(customRange, calendarDay)
                 : range === 1 ? selectedDay < calendarDay : periodOffset < 0}
             label={navigatorLabel}
             mode={singleDay ? "day" : "range"}
@@ -557,7 +559,7 @@ export function ActivityDashboard({ view }: { view: ActivityView }): React.JSX.E
             onSelectDay={selectDay}
             onSelectRange={selectRange}
             selectedCustomRange={timelinePeriod ? undefined : customRange ?? undefined}
-            selectedDay={selectedDay}
+            selectedDay={!timelinePeriod && customActive && customRange ? customRange.startDay : selectedDay}
             selectedRange={timelinePeriod || customActive || range === 1 ? undefined : range}
             today={calendarDay}
           />

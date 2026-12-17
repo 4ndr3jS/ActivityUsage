@@ -77,7 +77,10 @@ export function TimeNavigator({
   const customDayCount = customError || !isCalendarDay(customStart) || !isCalendarDay(customEnd)
     ? null
     : customRangeDayCount(customRange);
-  const customSelected = Boolean(selectedCustomRange);
+  const customSelected = Boolean(selectedCustomRange) &&
+    selectedCustomRange?.startDay === customStart && selectedCustomRange?.endDay === customEnd;
+  const daySelected = mode === "day" && !selectedCustomRange;
+  const customMessageId = customError ? "usage-range-error" : "usage-range-summary";
   function applyCustomRange(): void {
     if (!onSelectCustomRange || customError) return;
     onSelectCustomRange(customRange);
@@ -102,26 +105,26 @@ export function TimeNavigator({
             <div className="atlas-time-menu-section">
               <Popover.Heading className="text-sm font-medium">Choose a day</Popover.Heading>
               <Button
-                aria-pressed={mode === "day" && selectedDay === today}
+                aria-pressed={daySelected && selectedDay === today}
                 className="atlas-time-option"
                 fullWidth
                 onPress={() => { onSelectDay(today); closeMenu(); }}
-                variant={mode === "day" && selectedDay === today ? "secondary" : "ghost"}
+                variant={daySelected && selectedDay === today ? "secondary" : "ghost"}
               >
                 <DayIcon className="atlas-time-option__icon" />
                 <span className="flex-1 text-start">Today</span>
-                {mode === "day" && selectedDay === today ? <CheckIcon className="atlas-time-option__check" /> : null}
+                {daySelected && selectedDay === today ? <CheckIcon className="atlas-time-option__check" /> : null}
               </Button>
               <Button
-                aria-pressed={mode === "day" && selectedDay === yesterday}
+                aria-pressed={daySelected && selectedDay === yesterday}
                 className="atlas-time-option"
                 fullWidth
                 onPress={() => { onSelectDay(yesterday); closeMenu(); }}
-                variant={mode === "day" && selectedDay === yesterday ? "secondary" : "ghost"}
+                variant={daySelected && selectedDay === yesterday ? "secondary" : "ghost"}
               >
                 <HistoryIcon className="atlas-time-option__icon" />
                 <span className="flex-1 text-start">Yesterday</span>
-                {mode === "day" && selectedDay === yesterday ? <CheckIcon className="atlas-time-option__check" /> : null}
+                {daySelected && selectedDay === yesterday ? <CheckIcon className="atlas-time-option__check" /> : null}
               </Button>
               <div className="atlas-time-date-field">
                 <Label htmlFor="usage-day">Date</Label>
@@ -172,6 +175,8 @@ export function TimeNavigator({
                 <div className="atlas-time-date-field">
                   <Label htmlFor="usage-range-start">Start date</Label>
                   <input
+                    aria-describedby={customMessageId}
+                    aria-invalid={customError ? true : undefined}
                     className="atlas-time-date"
                     id="usage-range-start"
                     max={today}
@@ -184,6 +189,8 @@ export function TimeNavigator({
                 <div className="atlas-time-date-field">
                   <Label htmlFor="usage-range-end">End date</Label>
                   <input
+                    aria-describedby={customMessageId}
+                    aria-invalid={customError ? true : undefined}
                     className="atlas-time-date"
                     id="usage-range-end"
                     max={today}
@@ -195,8 +202,8 @@ export function TimeNavigator({
                 </div>
               </div>
               {customError
-                ? <p className="atlas-time-custom-error" role="alert">{customError}</p>
-                : <p className="atlas-time-custom-summary">{customDayCount} {customDayCount === 1 ? "day" : "days"}{customSelected ? " selected" : ""}</p>}
+                ? <p className="atlas-time-custom-error" id="usage-range-error" role="alert">{customError}</p>
+                : <p className="atlas-time-custom-summary" id="usage-range-summary">{customDayCount} {customDayCount === 1 ? "day" : "days"}{customSelected ? " selected" : ""}</p>}
               <Button
                 className="atlas-time-custom-apply"
                 fullWidth

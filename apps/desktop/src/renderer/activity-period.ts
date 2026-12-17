@@ -63,3 +63,21 @@ export function shiftCustomDateRange(range: CustomDateRange, offsetDays: number)
 export function canCompareActivityPeriod(range: 1 | AnalyticsRange, customActive: boolean): boolean {
   return customActive || range !== "all";
 }
+
+/** Shift a custom range by its own length, landing on today when the next full step would pass it. */
+export function moveCustomDateRange(range: CustomDateRange, direction: -1 | 1, today = todayDay()): CustomDateRange | null {
+  const days = customRangeDayCount(range);
+  if (direction < 0) {
+    const previous = shiftCustomDateRange(range, -days);
+    return validateCustomDateRange(previous, today) ? null : previous;
+  }
+  if (range.endDay >= today) return null;
+  const next = shiftCustomDateRange(range, days);
+  if (next.endDay <= today) return validateCustomDateRange(next, today) ? null : next;
+  const endingToday = { startDay: shiftDay(today, -(days - 1)), endDay: today };
+  return validateCustomDateRange(endingToday, today) ? null : endingToday;
+}
+
+export function canMoveCustomDateRangeForward(range: CustomDateRange, today = todayDay()): boolean {
+  return range.endDay < today;
+}

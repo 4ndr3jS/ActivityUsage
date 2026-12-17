@@ -113,6 +113,7 @@
   .atlas-time-option { min-height: 48px; height: auto; border-radius: 14px; font-size: 14px; }
   .atlas-time-option--range { min-height: 52px; }
   .atlas-time-date { min-width: 0; min-height: 48px; font-size: 16px; }
+  .atlas-time-custom-apply { min-height: 48px; border-radius: 14px; font-size: 14px; }
   .android-options-menu { display: grid; gap: 6px; padding: 16px; }
   .android-options-menu > :first-child { font-size: 16px; font-weight: 650; padding: 4px 4px 8px; }
   .android-options-menu .activity-switch { justify-content: space-between; gap: 16px; }
