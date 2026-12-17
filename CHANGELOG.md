@@ -1,42 +1,26 @@
 # Changelog
 
-All notable Activity Usage desktop changes are recorded here.
+All notable Activity Usage changes are recorded here.
 
-## 0.2.2 — 2026-07-19
-
-### Fixed
-
-- Stopped macOS builds from reinstalling the version they are already running: the installed version is now part of the update feed path, and the update service reports that there is nothing to install.
-- Downloaded updates are now actually installed. The app offers a restart when one is staged and keeps a tray entry until it happens, which is the only way Squirrel.Mac applies an update.
-- Linux AppImage builds, which have no in-app installer, now report a newer published release and link to the download page.
+## 0.2.67 — 2026-12-17
 
 ### Changed
 
-- Replaced the orange visual language with a graphite-first Cursor-style palette and made graphite the default appearance.
-- Restored the real Activity Usage artwork inside the custom title bar and sidebar.
-- Reduced card and control corners to a 2–6 px radius scale and disabled native rounded window corners.
-- Unified all interface, metric, table, and diagnostic typography on one CursorGothic-first sans stack.
+- Removed the dormant upstream provider, quota, cloud, leaderboard, and legacy dashboard code so the desktop app builds and tests only the ActivityWatch activity surface, mirror export, and update plumbing.
+- Removed the generated cloud contracts package, the vestigial `apps/web` folder, and stale upstream provider/cloud documentation.
+- Moved title cleanup site names, page markers, generic titles, and rejected phrases into the local `activity-category-rules.json` `titleCleanup` config; the app ships no built-in site list.
+- Custom date ranges treat single days as day views, page forward to a final range ending today, expose validation accessibility attributes, and use a 48 px Android Apply button.
+- Headless mirror exports resolve user-data folders cross-platform, report missing settings, update the mirror's last-export status, and cap day limits at ActivityWatch's 366 days.
+- 15-second dashboard refreshes reuse unchanged snapshot objects instead of rebuilding statistics and rankings every tick.
+- Corrupt category-rule files are reported instead of silently ignored, and out-of-range numeric HTML entities no longer throw.
 
-## 0.2.1 — 2026-07-19
+## Earlier fork work — 0.2.3 to 0.2.66
 
-### Changed
+- Added the ActivityWatch reader, today/history/statistics/insights/sources/settings dashboard, charts, rankings, observed patterns, and source health.
+- Added custom category rules, colors, flat/leaf drill-down controls, title categories, manual activities, and privacy controls.
+- Added PDF and Chrome reading on Android, desktop mirror export, phone-first sync status, and the ActivityWatch Android companion.
+- Added update checks, install handling, and the custom desktop chrome.
 
-- Rebuilt the full desktop interface around a Cursor-inspired design system with warm cream surfaces, warm ink, Cursor Orange actions, compact geometry, and hairline-only depth.
-- Integrated the native window controls into a theme-aware custom title bar and synchronized its appearance with System, Light, and Dark preferences.
-- Restyled the dashboard, providers, analytics, settings, diagnostics, tables, charts, loading states, and error states.
+## Upstream base — UsageAtlas 0.2.0 to 0.2.2 (2026-07-18 to 2026-07-19)
 
-## 0.2.0 — 2026-07-18
-
-### Added
-
-- Cross-platform Electron application with a sandboxed React renderer and typed preload API.
-- Tested Codex and Claude adapters using existing local OAuth credentials.
-- Quota windows, reset times, plan details, credits, and structured provider errors.
-- Local 7/30/90-day token, request, project, session, model, and estimated-cost analytics.
-- Tray behavior, launch-at-login preferences, themes, diagnostics, and automatic updates.
-- Signed release pipelines, packaged smoke tests, explicit Electron fuses, dependency auditing, and checksums.
-
-### Changed
-
-- Refined the dashboard, settings, diagnostics, empty states, and interaction feedback for the desktop launch.
-- Consolidated product documentation around the maintained application and its supported providers.
+- Inherited the MIT-licensed UsageAtlas base: Electron shell, React renderer, provider/quota analytics, updates, and release tooling. Its provider and cloud features were replaced by the ActivityWatch dashboard above; the original commit history is preserved.

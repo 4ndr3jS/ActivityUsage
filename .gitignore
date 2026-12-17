@@ -43,7 +43,6 @@ activity-mirror.json
 activityusage-history.json.gz
 *.apk
 *.keystore
-cloud/
 
 # Build artifacts and installers
 *.zip

@@ -35,8 +35,6 @@ Categories and subcategories come from your ActivityWatch category settings. Act
 
 Activity records are read locally. If you enable the optional desktop sync below, the history file is sent to your paired phone through your chosen sync tool. Window titles are hidden by default and can be shown under **Statistics → Top window titles**. Exported summaries omit app labels unless you enable them and do not include visited pages.
 
-Activity records are read locally. If you enable the optional desktop sync below, the history file is sent to your paired phone through your chosen sync tool. Window titles are hidden by default and can be shown under **Statistics → Top window titles**. Exported summaries omit app labels unless you enable them and do not include visited pages.
-
 ## Build
 
 Requires Bun 1.3.14 and Node.js 22.13 or newer.
@@ -48,7 +46,7 @@ bun ci
 bun run desktop:start
 ```
 
-For everyday use on Windows, build once with `bun run desktop:package`, then open `apps/desktop/out/ActivityUsage-win32-x64/ActivityUsage.exe`. Rebuild after changing the source. Create a platform installer with `bun run desktop:make`.
+For everyday use on Windows, build once with `bun run desktop:package`, then open `apps/desktop/out/Activity Usage-win32-x64/ActivityUsage.exe`. Rebuild after changing the source. Create a platform installer with `bun run desktop:make`.
 
 ### Android
 
