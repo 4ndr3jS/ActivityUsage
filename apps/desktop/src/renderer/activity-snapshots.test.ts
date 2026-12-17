@@ -31,7 +31,13 @@ it("reuses both preloads and keeps the browser records specific to Breakdown", a
 
 it("keeps the cached dates visible during a failed refresh and lets Retry reload them", async () => {
   const cached = savedSnapshot(61_000);
-  const updated = savedSnapshot();
+  const updated = {
+    ...savedSnapshot(),
+    events: [{
+      timestamp: "2026-11-01T10:00:00.000Z", duration: 60, bucketId: "window",
+      device: "computer" as const, app: "Example", title: "Sample"
+    }]
+  };
   const fetchSnapshot = vi.fn()
     .mockResolvedValueOnce(cached)
     .mockRejectedValueOnce(new Error("offline"))
@@ -43,9 +49,55 @@ it("keeps the cached dates visible during a failed refresh and lets Retry reload
   const lastPublished = publish.mock.lastCall?.[0];
   await expect(read(history)).rejects.toThrow("offline");
   expect(publish.mock.lastCall?.[0]).toBe(lastPublished);
-  expect(lastPublished.get(activitySnapshotKey(history))).toBe(cached);
+  expect(publish.mock.lastCall?.[0].get(activitySnapshotKey(history))).toBe(cached);
   await expect(read(history, true)).resolves.toBe(updated);
   expect(publish.mock.lastCall?.[0].get(activitySnapshotKey(history))).toBe(updated);
+});
+
+it("reuses the cached snapshot and skips publishing when a refresh returns identical data", async () => {
+  const snapshot = savedSnapshot();
+  const fetchSnapshot = vi.fn()
+    .mockResolvedValueOnce(snapshot)
+    .mockResolvedValueOnce({ ...snapshot, fetchedAt: new Date().toISOString() });
+  const publish = vi.fn();
+  const read = createActivitySnapshotCache(fetchSnapshot, publish);
+
+  const first = await read(history);
+  publish.mockClear();
+  const refreshed = await read(history, true);
+
+  expect(refreshed).toBe(first);
+  expect(fetchSnapshot).toHaveBeenCalledTimes(2);
+  expect(publish).not.toHaveBeenCalled();
+  await expect(read(history)).resolves.toBe(first);
+  expect(fetchSnapshot).toHaveBeenCalledTimes(2);
+});
+
+it("publishes a refresh when activity data or sync metadata changes", async () => {
+  const snapshot = savedSnapshot();
+  const changed = {
+    ...snapshot,
+    mirrorPending: true,
+    events: [{
+      timestamp: "2026-11-01T10:00:00.000Z", duration: 60, bucketId: "window",
+      device: "computer" as const, app: "Example", title: "Sample", manualCategory: ["Work"]
+    }]
+  };
+  const fetchSnapshot = vi.fn()
+    .mockResolvedValueOnce(snapshot)
+    .mockResolvedValueOnce({ ...snapshot, mirrorPending: true })
+    .mockResolvedValueOnce(changed);
+  const publish = vi.fn();
+  const read = createActivitySnapshotCache(fetchSnapshot, publish);
+
+  const first = await read(history);
+  const second = await read(history, true);
+  expect(second).not.toBe(first);
+  expect(second.mirrorPending).toBe(true);
+  const third = await read(history, true);
+  expect(third).not.toBe(second);
+  expect(third.events[0]?.manualCategory).toEqual(["Work"]);
+  expect(publish).toHaveBeenCalledTimes(3);
 });
 
 it("clips a cached range to the selected day with browser detail intact", () => {

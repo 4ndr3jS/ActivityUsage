@@ -3,6 +3,49 @@ import { sliceActivitySnapshot } from "../shared/activity-mirror";
 
 const FRESH_MS = 60_000;
 const MAX_SNAPSHOTS = 6;
+// Auto-refresh still polls every 15 seconds; identical refreshes reuse the cached snapshot identity.
+
+function sameRow(previous: object, next: object): boolean {
+  if (previous === next) return true;
+  const left = previous as Record<string, unknown>;
+  const right = next as Record<string, unknown>;
+  const keys = Object.keys(left);
+  if (keys.length !== Object.keys(right).length) return false;
+  for (const key of keys) {
+    const leftValue = left[key];
+    const rightValue = right[key];
+    if (Object.is(leftValue, rightValue)) continue;
+    if (Array.isArray(leftValue) && Array.isArray(rightValue)) {
+      if (leftValue.length !== rightValue.length ||
+        leftValue.some((value, index) => !Object.is(value, rightValue[index]))) return false;
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+function sameRows(previous: readonly object[], next: readonly object[]): boolean {
+  return previous.length === next.length && previous.every((row, index) => sameRow(row, next[index]));
+}
+
+/**
+ * Refreshes poll every 15 seconds, but unchanged ActivityWatch data should not
+ * recreate snapshot objects or rebuild heavy statistics/rankings in the renderer.
+ */
+export function sameActivitySnapshotData(previous: ActivityWatchSnapshot, next: ActivityWatchSnapshot): boolean {
+  return previous.connected === next.connected &&
+    previous.source === next.source &&
+    previous.mirrorExportedAt === next.mirrorExportedAt &&
+    previous.mirrorVersion === next.mirrorVersion &&
+    previous.mirrorPending === next.mirrorPending &&
+    previous.mirrorError === next.mirrorError &&
+    previous.phoneLive === next.phoneLive &&
+    sameRows(previous.buckets, next.buckets) &&
+    sameRows(previous.events, next.events) &&
+    sameRows(previous.tabs, next.tabs) &&
+    sameRows(previous.pdfs ?? [], next.pdfs ?? []);
+}
 
 export function activitySnapshotKey({ start, end, includeBrowserTabs }: ActivityWatchRange): string {
   return JSON.stringify([start, end, includeBrowserTabs === true]);
@@ -45,16 +88,20 @@ export function createActivitySnapshotCache(
     }
 
     const next = fetchSnapshot(range).then(snapshot => {
-      const updated = new Map(snapshots);
-      updated.set(key, snapshot);
-      if (updated.size > MAX_SNAPSHOTS) {
-        const [oldest] = [...updated.keys()].sort((a, b) => lastRead.get(a)! - lastRead.get(b)!);
-        updated.delete(oldest);
-        if (!pending.has(oldest)) lastRead.delete(oldest);
+      const previous = snapshots.get(key);
+      const current = previous && sameActivitySnapshotData(previous, snapshot) ? previous : snapshot;
+      if (current !== previous) {
+        const updated = new Map(snapshots);
+        updated.set(key, current);
+        if (updated.size > MAX_SNAPSHOTS) {
+          const [oldest] = [...updated.keys()].sort((a, b) => lastRead.get(a)! - lastRead.get(b)!);
+          updated.delete(oldest);
+          if (!pending.has(oldest)) lastRead.delete(oldest);
+        }
+        snapshots = updated;
+        publish(snapshots);
       }
-      snapshots = updated;
-      publish(snapshots);
-      return snapshot;
+      return current;
     }).finally(() => {
       pending.delete(key);
       if (!snapshots.has(key)) lastRead.delete(key);
